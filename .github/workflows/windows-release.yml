@@ -40,6 +40,15 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --include=optional
 
+      - name: Verify installed toolchain and platform packages
+        shell: bash
+        run: |
+          node --version
+          npm --version
+          node -p "process.platform + '-' + process.arch"
+          npx tsc --version
+          ls -d node_modules/@esbuild/* node_modules/@rolldown/binding-* node_modules/@tailwindcss/oxide-* node_modules/lightningcss-* 2>&1
+
       - name: Run TypeScript type check
         run: npm run lint
 
@@ -196,6 +205,14 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --include=optional
 
+      - name: Verify installed toolchain and platform packages
+        run: |
+          node --version
+          npm --version
+          node -p "process.platform + '-' + process.arch"
+          npx tsc --version
+          ls -d node_modules/@esbuild/* node_modules/@rolldown/binding-* node_modules/@tailwindcss/oxide-* node_modules/lightningcss-* 2>&1
+
       - name: Run TypeScript type check
         run: npm run lint
 
@@ -245,6 +262,14 @@ jobs:
 
       - name: Install Node dependencies
         run: npm ci --include=optional
+
+      - name: Verify installed toolchain and platform packages
+        run: |
+          node --version
+          npm --version
+          node -p "process.platform + '-' + process.arch"
+          npx tsc --version
+          ls -d node_modules/@esbuild/* node_modules/@rolldown/binding-* node_modules/@tailwindcss/oxide-* node_modules/lightningcss-* 2>&1
 
       - name: Run TypeScript type check
         run: npm run lint
