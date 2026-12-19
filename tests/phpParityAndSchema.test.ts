@@ -716,8 +716,8 @@ test('All shared-hosting PHP SQL queries match MySQL schema columns and bind exa
 });
 
 test('Shared-hosting frontend bundle is in sync and index.php enforces noindex on private/auth routes', () => {
-  const sharedHtml = fs.readFileSync('shared-hosting/public_html/index.html', 'utf8');
-  const distHtml = fs.readFileSync('dist/index.html', 'utf8');
+  const sharedHtml = fs.readFileSync('shared-hosting/public_html/index.html', 'utf8').replace(/\r\n/g, '\n');
+  const distHtml = fs.readFileSync('dist/index.html', 'utf8').replace(/\r\n/g, '\n');
   assert.equal(sharedHtml, distHtml, 'shared-hosting/public_html/index.html must match built dist/index.html');
 
   const assetRefs = [...sharedHtml.matchAll(/\/assets\/([a-zA-Z0-9_.\-]+\.(?:js|css))/g)].map((m) => m[1]);

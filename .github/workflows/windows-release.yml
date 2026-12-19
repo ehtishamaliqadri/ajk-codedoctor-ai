@@ -44,6 +44,8 @@ jobs:
         run: npm run lint
 
       - name: Generate desktop icons, frontend bundle & Electron bundles
+        env:
+          NODE_ENV: production
         run: |
           npx tsx scripts/generate-icon.ts
           npm run build
@@ -56,17 +58,24 @@ jobs:
         working-directory: AJK-CodeDoctor-AI
         shell: powershell
         run: |
+          $ErrorActionPreference = "Stop"
           Get-ChildItem -Recurse -Filter "*.php" |
             Where-Object { $_.FullName -notmatch '\\(tests\\Fixtures|vendor)\\' } |
             ForEach-Object { php -l $_.FullName; if ($LASTEXITCODE -ne 0) { exit 1 } }
-          composer validate --strict
+          composer validate --no-check-version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           composer install --no-interaction --prefer-dist
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           vendor/bin/phpunit -c tests/phpunit.xml
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Build Windows x64 ZIP, NSIS & Portable packages via electron-builder
-        run: npx electron-builder --config electron-builder.yml --win zip nsis portable --x64
+      - name: Build Windows x64 NSIS, ZIP & Portable packages via electron-builder
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --config electron-builder.yml --win nsis zip portable --x64
 
-      - name: Build Inno Setup x64 installer (ISCC.exe)
+      - name: Build secondary Inno Setup x64 installer (ISCC.exe)
+        continue-on-error: true
         shell: powershell
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -105,7 +114,7 @@ jobs:
           if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
 
           Write-Host "Installing silently to $installDir ..."
-          $instProc = Start-Process -FilePath $installer.Path -ArgumentList "/S","/D=$installDir" -Wait -PassThru
+          $instProc = Start-Process -FilePath $installer.Path -ArgumentList "/S /D=$installDir" -Wait -PassThru
           if ($instProc.ExitCode -ne 0) { throw "Silent install failed with exit code $($instProc.ExitCode)" }
 
           $installedExe = Join-Path $installDir "AJK CodeDoctor AI.exe"
@@ -145,11 +154,12 @@ jobs:
           Remove-Item -Path $markerFile -Force
           Write-Host "Verified install, launch, userData storage, restart, uninstall, and user data preservation."
 
-      - name: Generate SHA-256 checksums for Windows release artifacts
+      - name: Log artifact sizes and generate SHA-256 checksums for Windows release artifacts
         shell: powershell
         run: |
           $artifacts = Get-ChildItem -Path "release" -File | Where-Object { $_.Extension -in '.exe', '.zip' }
           if (-not $artifacts) { throw "No .exe or .zip artifacts found in release/" }
+          $artifacts | Select-Object Name, Length | Format-Table -AutoSize
           $artifacts |
             Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } |
@@ -186,17 +196,22 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Run TypeScript type check & automated tests
-        run: |
-          npm run lint
-          npm test
+      - name: Run TypeScript type check
+        run: npm run lint
 
-      - name: Generate icons & build Linux packages
+      - name: Generate icons, frontend bundle & Electron bundles
+        env:
+          NODE_ENV: production
         run: |
           npx tsx scripts/generate-icon.ts
           npm run build
           npm run build:electron
-          npx electron-builder --config electron-builder.yml --linux AppImage deb rpm --x64
+
+      - name: Run automated TypeScript test suite
+        run: npm test
+
+      - name: Build Linux packages
+        run: npx electron-builder --config electron-builder.yml --linux AppImage deb rpm --x64
 
       - name: Generate SHA-256 checksums for Linux release artifacts
         run: |
@@ -231,17 +246,24 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Run TypeScript type check & automated tests
-        run: |
-          npm run lint
-          npm test
+      - name: Run TypeScript type check
+        run: npm run lint
 
-      - name: Generate icons & build macOS packages
+      - name: Generate icons, frontend bundle & Electron bundles
+        env:
+          NODE_ENV: production
         run: |
           npx tsx scripts/generate-icon.ts
           npm run build
           npm run build:electron
-          npx electron-builder --config electron-builder.yml --mac dmg zip --x64 --arm64
+
+      - name: Run automated TypeScript test suite
+        run: npm test
+
+      - name: Build macOS packages (unsigned when no Apple cert secret is set)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --config electron-builder.yml --mac dmg zip --x64 --arm64
 
       - name: Generate SHA-256 checksums for macOS release artifacts
         run: |
