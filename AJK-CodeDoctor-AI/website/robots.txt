@@ -1,0 +1,6 @@
+# AJK CodeDoctor AI — Standalone PHP Website Robots Policy
+User-agent: *
+Allow: /
+Disallow: /storage/
+Disallow: /tests/
+Sitemap: sitemap.xml

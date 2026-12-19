@@ -1,0 +1,45 @@
+name: AJK CodeDoctor AI CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: PHP ${{ matrix.php }} Checks & Tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: json, pdo, pdo_sqlite, tokenizer, zip
+          coverage: none
+
+      - name: Validate composer.json
+        run: composer validate --strict
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: PHP Syntax Lint Check
+        run: find app config routes tests views website -name '*.php' -not -path 'tests/Fixtures/*' -print0 | xargs -0 -n1 php -l
+
+      - name: Run PHPStan Static Analysis
+        run: vendor/bin/phpstan analyse app --level=6
+
+      - name: Run PHPUnit Suite
+        run: vendor/bin/phpunit -c tests/phpunit.xml --testdox

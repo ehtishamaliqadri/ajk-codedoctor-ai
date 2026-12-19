@@ -1,0 +1,18 @@
+{
+  "ruleset": "AJK CodeDoctor AI Security Rules",
+  "version": "0.1.0",
+  "author": "Ehtisham Ali Qadri",
+  "rules": [
+    {"id": "SEC-SQLI", "category": "Injection", "severity": "CRITICAL", "heuristic": true},
+    {"id": "SEC-XSS", "category": "Cross-Site Scripting", "severity": "HIGH", "heuristic": true},
+    {"id": "SEC-CMDI", "category": "Command Injection", "severity": "CRITICAL", "heuristic": true},
+    {"id": "SEC-TRAV", "category": "Path Traversal", "severity": "HIGH", "heuristic": true},
+    {"id": "SEC-UNSER", "category": "Unsafe Deserialization", "severity": "HIGH", "heuristic": true},
+    {"id": "SEC-UPLOAD", "category": "Unsafe File Upload", "severity": "HIGH", "heuristic": true},
+    {"id": "SEC-WEAK-PWD", "category": "Weak Password Hashing", "severity": "HIGH", "heuristic": true},
+    {"id": "SEC-SECRET", "category": "Hardcoded Secrets", "severity": "HIGH", "heuristic": true},
+    {"id": "SEC-REDIR", "category": "Open Redirect", "severity": "MEDIUM", "heuristic": true},
+    {"id": "SEC-CORS", "category": "Permissive CORS", "severity": "MEDIUM", "heuristic": false},
+    {"id": "SEC-COOKIE", "category": "Insecure Cookie", "severity": "MEDIUM", "heuristic": true}
+  ]
+}

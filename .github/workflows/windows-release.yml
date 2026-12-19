@@ -1,0 +1,259 @@
+# AJK CodeDoctor AI — Windows x64 Build, Security & Installer CI Workflow
+# Copyright (c) 2026 Ehtisham Ali Qadri. All Rights Reserved.
+
+name: Cross-Platform Desktop Release & Verification
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build-and-verify:
+    name: Build, Test, Scan & Package Windows x64 Installers
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup PHP 8.3 for optional PHP module tests
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: json, pdo, pdo_sqlite, tokenizer, zip
+          tools: composer
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run TypeScript type check
+        run: npm run lint
+
+      - name: Generate desktop icons, frontend bundle & Electron bundles
+        run: |
+          npx tsx scripts/generate-icon.ts
+          npm run build
+          npm run build:electron
+
+      - name: Run automated TypeScript security, ZIP, SQLite & accuracy test suite
+        run: npm test
+
+      - name: Run PHP syntax check & PHPUnit suite (AJK-CodeDoctor-AI)
+        working-directory: AJK-CodeDoctor-AI
+        shell: powershell
+        run: |
+          Get-ChildItem -Recurse -Filter "*.php" |
+            Where-Object { $_.FullName -notmatch '\\(tests\\Fixtures|vendor)\\' } |
+            ForEach-Object { php -l $_.FullName; if ($LASTEXITCODE -ne 0) { exit 1 } }
+          composer validate --strict
+          composer install --no-interaction --prefer-dist
+          vendor/bin/phpunit -c tests/phpunit.xml
+
+      - name: Build Windows x64 ZIP, NSIS & Portable packages via electron-builder
+        run: npx electron-builder --config electron-builder.yml --win zip nsis portable --x64
+
+      - name: Build Inno Setup x64 installer (ISCC.exe)
+        shell: powershell
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer\ajk-codedoctor-ai.iss
+
+      - name: Optional Authenticode signing (when signing secrets are configured)
+        if: env.AJK_CERT_PATH != '' || env.AJK_CERT_THUMBPRINT != ''
+        shell: powershell
+        run: |
+          .\scripts\sign-windows.ps1 -Targets @(
+            "release\win-unpacked\AJK CodeDoctor AI.exe",
+            "release\AJK-CodeDoctor-AI-Setup-0.1.0.exe",
+            "release\AJK-CodeDoctor-AI-Portable-0.1.0.exe",
+            "release\AJK-CodeDoctor-AI-InnoSetup-x64.exe"
+          )
+
+      - name: Run Microsoft Defender malware scan on built release artifacts
+        shell: powershell
+        run: |
+          $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          if (Test-Path $defender) {
+            & $defender -Scan -ScanType 3 -File "$PWD\release"
+          } else {
+            Write-Error "MpCmdRun.exe unavailable on runner."
+            exit 1
+          }
+
+      - name: Verify installer, install, launch, database/storage, restart, uninstall & data preservation
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Resolve-Path "release\AJK-CodeDoctor-AI-Setup-0.1.0.exe"
+          if (-not (Test-Path $installer)) { throw "Expected installer missing: release\AJK-CodeDoctor-AI-Setup-0.1.0.exe" }
+          $installDir = Join-Path $env:TEMP "AJK-CodeDoctor-AI-InstallTest"
+          if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
+
+          Write-Host "Installing silently to $installDir ..."
+          $instProc = Start-Process -FilePath $installer.Path -ArgumentList "/S","/D=$installDir" -Wait -PassThru
+          if ($instProc.ExitCode -ne 0) { throw "Silent install failed with exit code $($instProc.ExitCode)" }
+
+          $installedExe = Join-Path $installDir "AJK CodeDoctor AI.exe"
+          if (-not (Test-Path $installedExe)) { throw "Installed executable missing at $installedExe" }
+
+          $userDataDir = Join-Path $env:APPDATA "AJK CodeDoctor AI"
+          New-Item -ItemType Directory -Force -Path $userDataDir | Out-Null
+          $markerFile = Join-Path $userDataDir "preserve-check.txt"
+          Set-Content -Path $markerFile -Value "preserve-after-uninstall" -Encoding UTF8
+
+          Write-Host "First launch smoke check..."
+          $p1 = Start-Process -FilePath $installedExe -PassThru
+          Start-Sleep -Seconds 6
+          if ($p1.HasExited) { throw "App exited unexpectedly on first launch (code $($p1.ExitCode))" }
+          $p1.CloseMainWindow() | Out-Null
+          Start-Sleep -Seconds 2
+          if (-not $p1.HasExited) { Stop-Process -Id $p1.Id -Force }
+
+          Write-Host "Checking local userData storage..."
+          if (-not (Test-Path $userDataDir)) { throw "Missing userData directory: $userDataDir" }
+          Get-ChildItem -Path $userDataDir -Recurse | Select-Object FullName, Length
+
+          Write-Host "Restart smoke check..."
+          $p2 = Start-Process -FilePath $installedExe -PassThru
+          Start-Sleep -Seconds 5
+          if ($p2.HasExited) { throw "App exited unexpectedly on restart (code $($p2.ExitCode))" }
+          Stop-Process -Id $p2.Id -Force
+
+          $uninstaller = Get-ChildItem -Path $installDir -Filter "Uninstall*.exe" | Select-Object -First 1
+          if (-not $uninstaller) { throw "Uninstaller not found in $installDir" }
+          Write-Host "Running silent uninstaller $($uninstaller.FullName) ..."
+          $unProc = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($unProc.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($unProc.ExitCode)" }
+          Start-Sleep -Seconds 3
+
+          if (-not (Test-Path $markerFile)) { throw "User data marker was deleted during uninstall!" }
+          Remove-Item -Path $markerFile -Force
+          Write-Host "Verified install, launch, userData storage, restart, uninstall, and user data preservation."
+
+      - name: Generate SHA-256 checksums for Windows release artifacts
+        shell: powershell
+        run: |
+          $artifacts = Get-ChildItem -Path "release" -File | Where-Object { $_.Extension -in '.exe', '.zip' }
+          if (-not $artifacts) { throw "No .exe or .zip artifacts found in release/" }
+          $artifacts |
+            Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } |
+            Set-Content -Path SHA256SUMS.windows.txt -Encoding UTF8
+          Get-Content SHA256SUMS.windows.txt
+
+      - name: Upload Windows release artifacts & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: ajk-codedoctor-ai-windows-x64
+          path: |
+            release/*.exe
+            release/*.zip
+            SHA256SUMS.windows.txt
+          retention-days: 30
+
+  linux-build-and-verify:
+    name: Build, Test & Package Linux x64 (AppImage, deb, rpm)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Linux RPM packaging dependencies
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run TypeScript type check & automated tests
+        run: |
+          npm run lint
+          npm test
+
+      - name: Generate icons & build Linux packages
+        run: |
+          npx tsx scripts/generate-icon.ts
+          npm run build
+          npm run build:electron
+          npx electron-builder --config electron-builder.yml --linux AppImage deb rpm --x64
+
+      - name: Generate SHA-256 checksums for Linux release artifacts
+        run: |
+          (cd release && sha256sum *.AppImage *.deb *.rpm > ../SHA256SUMS.linux.txt)
+          cat SHA256SUMS.linux.txt
+
+      - name: Upload Linux release artifacts & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: ajk-codedoctor-ai-linux-x64
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.rpm
+            SHA256SUMS.linux.txt
+          retention-days: 30
+
+  macos-build-and-verify:
+    name: Build, Test & Package macOS Universal (DMG, ZIP)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run TypeScript type check & automated tests
+        run: |
+          npm run lint
+          npm test
+
+      - name: Generate icons & build macOS packages
+        run: |
+          npx tsx scripts/generate-icon.ts
+          npm run build
+          npm run build:electron
+          npx electron-builder --config electron-builder.yml --mac dmg zip --x64 --arm64
+
+      - name: Generate SHA-256 checksums for macOS release artifacts
+        run: |
+          (cd release && shasum -a 256 *.dmg *.zip > ../SHA256SUMS.macos.txt)
+          cat SHA256SUMS.macos.txt
+
+      - name: Upload macOS release artifacts & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: ajk-codedoctor-ai-macos
+          path: |
+            release/*.dmg
+            release/*.zip
+            SHA256SUMS.macos.txt
+          retention-days: 30

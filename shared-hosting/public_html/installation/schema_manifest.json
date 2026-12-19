@@ -1,0 +1,511 @@
+{
+  "generated_at": "2026-12-18T20:34:01.991Z",
+  "total_tables": 84,
+  "total_rows": 189,
+  "tables": [
+    {
+      "source": "codedoctor",
+      "table": "scan_findings",
+      "rows": 0,
+      "columns": 14
+    },
+    {
+      "source": "codedoctor",
+      "table": "scans",
+      "rows": 0,
+      "columns": 20
+    },
+    {
+      "source": "seo",
+      "table": "admin_auth",
+      "rows": 0,
+      "columns": 4
+    },
+    {
+      "source": "seo",
+      "table": "seo_audits",
+      "rows": 0,
+      "columns": 5
+    },
+    {
+      "source": "seo",
+      "table": "seo_automation_config",
+      "rows": 1,
+      "columns": 12
+    },
+    {
+      "source": "seo",
+      "table": "seo_page_overrides",
+      "rows": 0,
+      "columns": 9
+    },
+    {
+      "source": "seo",
+      "table": "seo_redirects",
+      "rows": 8,
+      "columns": 6
+    },
+    {
+      "source": "seo",
+      "table": "seo_settings",
+      "rows": 1,
+      "columns": 3
+    },
+    {
+      "source": "seo",
+      "table": "seo_sitemap_history",
+      "rows": 1,
+      "columns": 5
+    },
+    {
+      "source": "platform",
+      "table": "ad_campaigns",
+      "rows": 0,
+      "columns": 18
+    },
+    {
+      "source": "platform",
+      "table": "ad_providers",
+      "rows": 2,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "admin_audit_logs",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "admin_config",
+      "rows": 0,
+      "columns": 3
+    },
+    {
+      "source": "platform",
+      "table": "admin_notification_prefs",
+      "rows": 1,
+      "columns": 3
+    },
+    {
+      "source": "platform",
+      "table": "admin_notifications",
+      "rows": 3,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "affiliate_clicks",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "affiliate_commissions",
+      "rows": 0,
+      "columns": 17
+    },
+    {
+      "source": "platform",
+      "table": "affiliate_payouts",
+      "rows": 0,
+      "columns": 16
+    },
+    {
+      "source": "platform",
+      "table": "affiliate_referrals",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "affiliate_settings",
+      "rows": 1,
+      "columns": 15
+    },
+    {
+      "source": "platform",
+      "table": "affiliates",
+      "rows": 1,
+      "columns": 14
+    },
+    {
+      "source": "platform",
+      "table": "ai_models",
+      "rows": 0,
+      "columns": 15
+    },
+    {
+      "source": "platform",
+      "table": "ai_providers",
+      "rows": 13,
+      "columns": 29
+    },
+    {
+      "source": "platform",
+      "table": "ai_usage_logs",
+      "rows": 0,
+      "columns": 11
+    },
+    {
+      "source": "platform",
+      "table": "api_keys",
+      "rows": 0,
+      "columns": 10
+    },
+    {
+      "source": "platform",
+      "table": "billing_durations",
+      "rows": 6,
+      "columns": 8
+    },
+    {
+      "source": "platform",
+      "table": "branding_meta",
+      "rows": 1,
+      "columns": 6
+    },
+    {
+      "source": "platform",
+      "table": "branding_settings",
+      "rows": 0,
+      "columns": 5
+    },
+    {
+      "source": "platform",
+      "table": "cms_page_versions",
+      "rows": 0,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "cms_pages",
+      "rows": 15,
+      "columns": 16
+    },
+    {
+      "source": "platform",
+      "table": "contact_inquiries",
+      "rows": 0,
+      "columns": 5
+    },
+    {
+      "source": "platform",
+      "table": "coupon_redemptions",
+      "rows": 0,
+      "columns": 10
+    },
+    {
+      "source": "platform",
+      "table": "coupons",
+      "rows": 0,
+      "columns": 20
+    },
+    {
+      "source": "platform",
+      "table": "developer_profile",
+      "rows": 1,
+      "columns": 10
+    },
+    {
+      "source": "platform",
+      "table": "email_logs",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "email_settings",
+      "rows": 1,
+      "columns": 12
+    },
+    {
+      "source": "platform",
+      "table": "expenses",
+      "rows": 0,
+      "columns": 10
+    },
+    {
+      "source": "platform",
+      "table": "finance_gateway_fields",
+      "rows": 0,
+      "columns": 18
+    },
+    {
+      "source": "platform",
+      "table": "finance_gateways",
+      "rows": 0,
+      "columns": 27
+    },
+    {
+      "source": "platform",
+      "table": "finance_requests",
+      "rows": 0,
+      "columns": 25
+    },
+    {
+      "source": "platform",
+      "table": "invoices",
+      "rows": 0,
+      "columns": 13
+    },
+    {
+      "source": "platform",
+      "table": "managed_websites",
+      "rows": 0,
+      "columns": 14
+    },
+    {
+      "source": "platform",
+      "table": "payment_providers",
+      "rows": 3,
+      "columns": 20
+    },
+    {
+      "source": "platform",
+      "table": "payment_webhooks",
+      "rows": 0,
+      "columns": 10
+    },
+    {
+      "source": "platform",
+      "table": "payments",
+      "rows": 0,
+      "columns": 26
+    },
+    {
+      "source": "platform",
+      "table": "plan_duration_pricing",
+      "rows": 24,
+      "columns": 11
+    },
+    {
+      "source": "platform",
+      "table": "plan_features",
+      "rows": 44,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "plans",
+      "rows": 4,
+      "columns": 13
+    },
+    {
+      "source": "platform",
+      "table": "projects",
+      "rows": 0,
+      "columns": 12
+    },
+    {
+      "source": "platform",
+      "table": "refunds",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "research_providers",
+      "rows": 5,
+      "columns": 28
+    },
+    {
+      "source": "platform",
+      "table": "research_usage_logs",
+      "rows": 0,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "scanner_settings",
+      "rows": 1,
+      "columns": 10
+    },
+    {
+      "source": "platform",
+      "table": "security_events",
+      "rows": 0,
+      "columns": 8
+    },
+    {
+      "source": "platform",
+      "table": "seo_intel_settings",
+      "rows": 1,
+      "columns": 4
+    },
+    {
+      "source": "platform",
+      "table": "software_download_logs",
+      "rows": 0,
+      "columns": 10
+    },
+    {
+      "source": "platform",
+      "table": "software_releases",
+      "rows": 1,
+      "columns": 24
+    },
+    {
+      "source": "platform",
+      "table": "subscription_history",
+      "rows": 4,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "subscriptions",
+      "rows": 4,
+      "columns": 16
+    },
+    {
+      "source": "platform",
+      "table": "system_settings",
+      "rows": 27,
+      "columns": 3
+    },
+    {
+      "source": "platform",
+      "table": "uploaded_files",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "usage_events",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "user_notifications",
+      "rows": 4,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "user_sessions",
+      "rows": 5,
+      "columns": 11
+    },
+    {
+      "source": "platform",
+      "table": "users",
+      "rows": 4,
+      "columns": 26
+    },
+    {
+      "source": "platform",
+      "table": "wallet_ledger",
+      "rows": 0,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "website_ai_visibility_observations",
+      "rows": 0,
+      "columns": 19
+    },
+    {
+      "source": "platform",
+      "table": "website_ai_visibility_tests",
+      "rows": 0,
+      "columns": 7
+    },
+    {
+      "source": "platform",
+      "table": "website_audit_findings",
+      "rows": 0,
+      "columns": 22
+    },
+    {
+      "source": "platform",
+      "table": "website_audit_reports",
+      "rows": 0,
+      "columns": 11
+    },
+    {
+      "source": "platform",
+      "table": "website_audit_runs",
+      "rows": 0,
+      "columns": 13
+    },
+    {
+      "source": "platform",
+      "table": "website_backlink_observations",
+      "rows": 0,
+      "columns": 15
+    },
+    {
+      "source": "platform",
+      "table": "website_business_profiles",
+      "rows": 0,
+      "columns": 3
+    },
+    {
+      "source": "platform",
+      "table": "website_competitors",
+      "rows": 0,
+      "columns": 11
+    },
+    {
+      "source": "platform",
+      "table": "website_content",
+      "rows": 2,
+      "columns": 14
+    },
+    {
+      "source": "platform",
+      "table": "website_crawl_jobs",
+      "rows": 0,
+      "columns": 20
+    },
+    {
+      "source": "platform",
+      "table": "website_crawl_pages",
+      "rows": 0,
+      "columns": 9
+    },
+    {
+      "source": "platform",
+      "table": "website_domains",
+      "rows": 0,
+      "columns": 11
+    },
+    {
+      "source": "platform",
+      "table": "website_keywords",
+      "rows": 0,
+      "columns": 17
+    },
+    {
+      "source": "platform",
+      "table": "website_monitor_runs",
+      "rows": 0,
+      "columns": 11
+    },
+    {
+      "source": "platform",
+      "table": "website_monitor_schedules",
+      "rows": 0,
+      "columns": 19
+    },
+    {
+      "source": "platform",
+      "table": "website_recommendations",
+      "rows": 0,
+      "columns": 16
+    },
+    {
+      "source": "platform",
+      "table": "website_scan_jobs",
+      "rows": 0,
+      "columns": 21
+    },
+    {
+      "source": "platform",
+      "table": "website_usage_counters",
+      "rows": 0,
+      "columns": 4
+    }
+  ]
+}

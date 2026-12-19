@@ -1,0 +1,420 @@
+/**
+ * AJK CodeDoctor AI — Panel Isolation, Auth Hardening, CSRF, MFA, IDOR & Input Security Tests
+ * Copyright (c) 2026 Ehtisham Ali Qadri. All Rights Reserved.
+ */
+
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import express from 'express';
+import JSZip from 'jszip';
+import { SqliteScanStore } from '../server/db/sqliteStore.ts';
+import { extractZipInMemorySafely } from '../server/engine/securityUtils.ts';
+import { createApiV1Router } from '../server/saas/apiV1Router.ts';
+import { ADMIN_SESSION_COOKIE, CSRF_COOKIE_NAME, USER_SESSION_COOKIE } from '../server/saas/httpAuthSecurity.ts';
+import { PlatformSqliteStore } from '../server/saas/platformStore.ts';
+import { checkUploadAndScanQuota } from '../server/saas/quotaEngine.ts';
+import { parseAndValidatePublicUrl } from '../server/scanner/ssrfGuard.ts';
+
+function extractSetCookies(res: Response): Record<string, { value: string; raw: string }> {
+  const out: Record<string, { value: string; raw: string }> = {};
+  const headersObj = res.headers as unknown as { getSetCookie?: () => string[] };
+  const list = typeof headersObj.getSetCookie === 'function' ? headersObj.getSetCookie() : [];
+  for (const raw of list) {
+    const first = raw.split(';', 1)[0] || '';
+    const eq = first.indexOf('=');
+    if (eq > 0) {
+      const name = first.slice(0, eq).trim();
+      const value = decodeURIComponent(first.slice(eq + 1).trim());
+      out[name] = { value, raw };
+    }
+  }
+  return out;
+}
+
+function generateTotp(secretBase32: string): string {
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let val = 0;
+  const bytes: number[] = [];
+  for (const ch of secretBase32.toUpperCase().replace(/[^A-Z2-7]/g, '')) {
+    const idx = alpha.indexOf(ch);
+    if (idx === -1) continue;
+    val = (val << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((val >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  const key = Buffer.from(bytes);
+  const step = Math.floor(Date.now() / 1000 / 30);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(step / 0x100000000), 0);
+  buf.writeUInt32BE(step >>> 0, 4);
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const num =
+    (((hmac[offset] & 0x7f) << 24) |
+      ((hmac[offset + 1] & 0xff) << 16) |
+      ((hmac[offset + 2] & 0xff) << 8) |
+      (hmac[offset + 3] & 0xff)) %
+    1_000_000;
+  return String(num).padStart(6, '0');
+}
+
+async function setupIsolatedServer(): Promise<{
+  dir: string;
+  store: PlatformSqliteStore;
+  scanStore: SqliteScanStore;
+  baseUrl: string;
+  close: () => Promise<void>;
+}> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ajk-security-test-'));
+  const store = new PlatformSqliteStore(path.join(dir, 'saas', 'platform.sqlite'));
+  const scanStore = new SqliteScanStore(path.join(dir, 'history', 'scans.sqlite'));
+  await Promise.all([store.ensureReady(), scanStore.ensureReady()]);
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api/v1', createApiV1Router(store, { appVersion: '0.1.0', scanStore }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}/api/v1`;
+
+  return {
+    dir,
+    store,
+    scanStore,
+    baseUrl,
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      store.close();
+      scanStore.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('Strict Admin/User panel isolation, HttpOnly scoped cookies, CSRF enforcement, and no token previews', async () => {
+  const env = await setupIsolatedServer();
+  try {
+    // 1. Weak admin password is rejected on claim
+    const weakClaim = await fetch(`${env.baseUrl}/admin/auth/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'root@ajk.test', full_name: 'Root Admin', password: 'password123' }),
+    });
+    assert.equal(weakClaim.status, 400);
+
+    // 2. Strong admin claim sets HttpOnly admin session cookie and CSRF cookie without returning raw token in JSON
+    const claimRes = await fetch(`${env.baseUrl}/admin/auth/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'root@ajk.test',
+        full_name: 'Ehtisham Ali Qadri',
+        password: 'StrongAdminPassword!1',
+      }),
+    });
+    assert.equal(claimRes.status, 200);
+    const claimJson = (await claimRes.json()) as Record<string, unknown>;
+    assert.equal('token' in claimJson, false, 'Web admin login/claim must not return raw session token in JSON');
+    assert.equal(claimJson.panel_scope, 'admin');
+    const adminCookies = extractSetCookies(claimRes);
+    assert.ok(adminCookies[ADMIN_SESSION_COOKIE]?.value, 'Admin session cookie must be set');
+    assert.match(adminCookies[ADMIN_SESSION_COOKIE].raw, /HttpOnly/i);
+    assert.ok(adminCookies[CSRF_COOKIE_NAME]?.value, 'CSRF cookie must be set');
+
+    // 3. Register normal web user -> HttpOnly user cookie, no raw token, no verification_token_local_preview
+    const regRes = await fetch(`${env.baseUrl}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alice@ajk.test', full_name: 'Alice Dev', password: 'AlicePassword123' }),
+    });
+    assert.equal(regRes.status, 200);
+    const regJson = (await regRes.json()) as Record<string, unknown>;
+    assert.equal('token' in regJson, false, 'Web registration must not return raw session token in JSON');
+    assert.equal('verification_token_local_preview' in regJson, false);
+    const userCookies = extractSetCookies(regRes);
+    assert.ok(userCookies[USER_SESSION_COOKIE]?.value);
+    assert.match(userCookies[USER_SESSION_COOKIE].raw, /HttpOnly/i);
+
+    // Password reset request never exposes reset_token_local_preview
+    const resetReq = await fetch(`${env.baseUrl}/auth/request-password-reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alice@ajk.test' }),
+    });
+    assert.equal(resetReq.status, 200);
+    const resetJson = (await resetReq.json()) as Record<string, unknown>;
+    assert.equal('reset_token_local_preview' in resetJson, false);
+
+    // 4. Admin cannot log in through User Portal web login
+    const adminOnUserLogin = await fetch(`${env.baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'root@ajk.test', password: 'StrongAdminPassword!1', client_type: 'web' }),
+    });
+    assert.equal(adminOnUserLogin.status, 403);
+
+    // 5. Cross-panel isolation: user cookie denied on admin endpoints (403); admin cookie denied on user endpoints (403)
+    const adminCookieHeader = `${ADMIN_SESSION_COOKIE}=${adminCookies[ADMIN_SESSION_COOKIE].value}; ${CSRF_COOKIE_NAME}=${adminCookies[CSRF_COOKIE_NAME].value}`;
+    const userCookieHeader = `${USER_SESSION_COOKIE}=${userCookies[USER_SESSION_COOKIE].value}; ${CSRF_COOKIE_NAME}=${userCookies[CSRF_COOKIE_NAME].value}`;
+
+    const userHitsAdmin = await fetch(`${env.baseUrl}/admin/overview`, {
+      headers: { Cookie: userCookieHeader },
+    });
+    assert.equal(userHitsAdmin.status, 401);
+
+    const userSendsAdminCookieSpoof = await fetch(`${env.baseUrl}/admin/overview`, {
+      headers: { Cookie: `${ADMIN_SESSION_COOKIE}=${userCookies[USER_SESSION_COOKIE].value}` },
+    });
+    assert.equal(userSendsAdminCookieSpoof.status, 403);
+
+    const adminHitsUser = await fetch(`${env.baseUrl}/account/overview`, {
+      headers: { Cookie: adminCookieHeader },
+    });
+    assert.equal(adminHitsUser.status, 401);
+
+    const adminSendsUserCookieSpoof = await fetch(`${env.baseUrl}/account/overview`, {
+      headers: { Cookie: `${USER_SESSION_COOKIE}=${adminCookies[ADMIN_SESSION_COOKIE].value}` },
+    });
+    assert.equal(adminSendsUserCookieSpoof.status, 403);
+
+    // 6. Double-submit CSRF enforcement on cookie-authenticated mutations
+    const missingCsrf = await fetch(`${env.baseUrl}/account/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: userCookieHeader },
+      body: JSON.stringify({ name: 'No CSRF Project' }),
+    });
+    assert.equal(missingCsrf.status, 403);
+
+    const badOrigin = await fetch(`${env.baseUrl}/account/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: userCookieHeader,
+        'X-CSRF-Token': userCookies[CSRF_COOKIE_NAME].value,
+        Origin: 'https://evil-attacker.example',
+      },
+      body: JSON.stringify({ name: 'Cross-Origin CSRF Project' }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    const validMutation = await fetch(`${env.baseUrl}/account/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: userCookieHeader,
+        'X-CSRF-Token': userCookies[CSRF_COOKIE_NAME].value,
+      },
+      body: JSON.stringify({ name: 'Verified User Project', source_type: 'code' }),
+    });
+    assert.equal(validMutation.status, 201);
+  } finally {
+    await env.close();
+  }
+});
+
+test('IDOR isolation prevents User B from modifying or deleting User A projects and scans', async () => {
+  const env = await setupIsolatedServer();
+  try {
+    const alice = env.store.registerUser({
+      email: 'alice@idor.test',
+      full_name: 'Alice',
+      password: 'Password123',
+      client_type: 'desktop',
+    });
+    const bob = env.store.registerUser({
+      email: 'bob@idor.test',
+      full_name: 'Bob',
+      password: 'Password123',
+      client_type: 'desktop',
+    });
+
+    const createProj = await fetch(`${env.baseUrl}/account/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${alice.token}` },
+      body: JSON.stringify({ name: 'Alice Confidential Repo' }),
+    });
+    assert.equal(createProj.status, 201);
+    const { project } = (await createProj.json()) as { project: { id: string } };
+
+    const bobReadProj = await fetch(`${env.baseUrl}/account/projects/${project.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bob.token}` },
+      body: JSON.stringify({ name: 'Hijacked' }),
+    });
+    assert.equal(bobReadProj.status, 404);
+
+    const bobDeleteProj = await fetch(`${env.baseUrl}/account/projects/${project.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${bob.token}` },
+    });
+    assert.equal(bobDeleteProj.status, 404);
+
+    env.scanStore.saveScan(
+      {
+        id: 'scan_abcdef123456',
+        project_label: 'Alice Private Code',
+        scan_mode: 'full',
+        status: 'COMPLETED',
+        app_version: '0.1.0',
+        is_laravel: false,
+        summary: {
+          files_examined: 1,
+          files_skipped: 0,
+          total_checks: 1,
+          passed_count: 1,
+          failed_count: 0,
+          warning_count: 0,
+          info_count: 0,
+          skipped_count: 0,
+          error_count: 0,
+          critical_count: 0,
+        },
+        limitations: [],
+        findings: [],
+        file_breakdown: [],
+        duration_ms: 10,
+        created_at: new Date().toISOString(),
+      },
+      alice.user.id
+    );
+
+    const owned = env.scanStore.getScanWithOwner('scan_abcdef123456');
+    assert.equal(owned?.user_id, alice.user.id);
+    assert.equal(env.scanStore.deleteScanOwned('scan_abcdef123456', bob.user.id, false), false);
+    assert.equal(env.scanStore.deleteScanOwned('scan_abcdef123456', alice.user.id, false), true);
+  } finally {
+    await env.close();
+  }
+});
+
+test('Admin TOTP MFA challenge, session reauthentication, and immutable admin_audit_logs triggers work end-to-end', async () => {
+  const env = await setupIsolatedServer();
+  try {
+    const claimRes = await fetch(`${env.baseUrl}/admin/auth/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'mfa-admin@ajk.test',
+        full_name: 'MFA Admin',
+        password: 'StrongAdminPassword!1',
+      }),
+    });
+    const claimCookies = extractSetCookies(claimRes);
+    const cookieHdr = `${ADMIN_SESSION_COOKIE}=${claimCookies[ADMIN_SESSION_COOKIE].value}; ${CSRF_COOKIE_NAME}=${claimCookies[CSRF_COOKIE_NAME].value}`;
+    const csrfVal = claimCookies[CSRF_COOKIE_NAME].value;
+
+    // 1. Setup & Enable MFA
+    const setupRes = await fetch(`${env.baseUrl}/admin/auth/mfa/setup`, {
+      method: 'POST',
+      headers: { Cookie: cookieHdr, 'X-CSRF-Token': csrfVal },
+    });
+    assert.equal(setupRes.status, 200);
+    const { secret, otpauth_uri } = (await setupRes.json()) as { secret: string; otpauth_uri: string };
+    assert.ok(secret.length >= 16);
+    assert.match(otpauth_uri, /^otpauth:\/\/totp\//);
+
+    const totpCode = generateTotp(secret);
+    const enableRes = await fetch(`${env.baseUrl}/admin/auth/mfa/enable`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHdr, 'X-CSRF-Token': csrfVal },
+      body: JSON.stringify({ totp_code: totpCode }),
+    });
+    assert.equal(enableRes.status, 200);
+
+    // 2. Login without TOTP fails with 403 mfa_required; login with valid TOTP succeeds
+    const missingCodeRes = await fetch(`${env.baseUrl}/admin/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'mfa-admin@ajk.test', password: 'StrongAdminPassword!1' }),
+    });
+    assert.equal(missingCodeRes.status, 403);
+    const missingJson = (await missingCodeRes.json()) as { mfa_required?: boolean };
+    assert.equal(missingJson.mfa_required, true);
+
+    const badCodeRes = await fetch(`${env.baseUrl}/admin/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'mfa-admin@ajk.test', password: 'StrongAdminPassword!1', totp_code: '000000' }),
+    });
+    assert.equal(badCodeRes.status, 401);
+
+    const validLoginRes = await fetch(`${env.baseUrl}/admin/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'mfa-admin@ajk.test',
+        password: 'StrongAdminPassword!1',
+        totp_code: generateTotp(secret),
+      }),
+    });
+    assert.equal(validLoginRes.status, 200);
+
+    // 3. Session reauthentication updates last_reauth_at cleanly
+    const reauthRes = await fetch(`${env.baseUrl}/admin/auth/reauth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHdr, 'X-CSRF-Token': csrfVal },
+      body: JSON.stringify({ password: 'StrongAdminPassword!1', totp_code: generateTotp(secret) }),
+    });
+    assert.equal(reauthRes.status, 200);
+    const reauthJson = (await reauthRes.json()) as { reauthenticated_at?: string };
+    assert.ok(reauthJson.reauthenticated_at);
+
+    // 4. SQLite triggers block UPDATE and DELETE on admin_audit_logs
+    const rawDb = (env.store as unknown as { db: { run: (sql: string) => void } }).db;
+    assert.throws(() => rawDb.run("UPDATE admin_audit_logs SET action = 'tampered'"));
+    assert.throws(() => rawDb.run('DELETE FROM admin_audit_logs'));
+  } finally {
+    await env.close();
+  }
+});
+
+test('SSRF blocker, ZIP Slip path traversal guard, quota caps, and Binance webhook verification reject malicious inputs', async () => {
+  await assert.rejects(() => parseAndValidatePublicUrl('http://127.0.0.1/admin'), /SSRF Guard: blocked/i);
+  await assert.rejects(() => parseAndValidatePublicUrl('http://169.254.169.254/latest/meta-data/'), /SSRF Guard: blocked/i);
+
+  const zip = new JSZip();
+  zip.file('../../evil.php', '<?php system($_GET["c"]);');
+  const buf = await zip.generateAsync({ type: 'nodebuffer' });
+  const zipRes = await extractZipInMemorySafely(buf);
+  assert.equal(zipRes.ok, false);
+  assert.match(zipRes.error || '', /ZIP Slip|unsafe path/i);
+
+  const env = await setupIsolatedServer();
+  try {
+    const dev = env.store.registerUser({ email: 'cap@ajk.test', full_name: 'Cap Dev', password: 'Password123' });
+    const ent = env.store.getUserEffectiveEntitlements(dev.user.id);
+    const over = checkUploadAndScanQuota(ent, { incomingZipBytes: 120 * 1024 * 1024, isUploadAction: true });
+    assert.equal(over.allowed, false);
+
+    const unconfiguredWebhook = await fetch(`${env.baseUrl}/webhooks/payment/binance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bizIdStr: 'fake', bizStatus: 'PAY_SUCCESS' }),
+    });
+    assert.equal(unconfiguredWebhook.status, 503);
+
+    process.env.AJK_PAYMENT_WEBHOOK_SECRET = 'sec_test_webhook_secret';
+    try {
+      const forgedWebhook = await fetch(`${env.baseUrl}/webhooks/payment/stripe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-ajk-signature': 'forged_sig' },
+        body: JSON.stringify({ payment_id: 'pay_fake', event_type: 'payment.succeeded' }),
+      });
+      assert.equal(forgedWebhook.status, 401);
+    } finally {
+      delete process.env.AJK_PAYMENT_WEBHOOK_SECRET;
+    }
+  } finally {
+    await env.close();
+  }
+});

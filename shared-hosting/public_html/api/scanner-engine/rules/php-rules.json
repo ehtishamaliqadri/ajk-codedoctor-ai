@@ -1,0 +1,14 @@
+{
+  "ruleset": "AJK CodeDoctor AI PHP & Deployment Rules",
+  "version": "0.1.0",
+  "author": "Ehtisham Ali Qadri",
+  "minimum_php": "8.2.0",
+  "checks": [
+    {"id": "PHP-SYN-ERR", "title": "Native PHP Syntax Lint (php -l)", "category": "Syntax"},
+    {"id": "PHP-STAT-EVAL", "title": "Dynamic eval() Execution", "category": "Static Bug"},
+    {"id": "PHP-STAT-RET", "title": "Missing Return Statement", "category": "Static Bug"},
+    {"id": "PHP-VER-DEP", "title": "Removed / Deprecated PHP 8.2+ Calls", "category": "Compatibility"},
+    {"id": "LAR-APPKEY", "title": "Laravel APP_KEY Presence", "category": "Laravel"},
+    {"id": "DEP-ENTRY", "title": "Web Front Controller Entry Point", "category": "Deployment"}
+  ]
+}

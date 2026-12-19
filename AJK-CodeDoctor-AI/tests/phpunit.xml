@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="../bootstrap.php" colors="true" stopOnFailure="false">
+  <testsuites>
+    <testsuite name="Unit">
+      <directory>Unit</directory>
+    </testsuite>
+    <testsuite name="Integration">
+      <directory>Integration</directory>
+    </testsuite>
+    <testsuite name="Security">
+      <directory>Security</directory>
+    </testsuite>
+  </testsuites>
+</phpunit>

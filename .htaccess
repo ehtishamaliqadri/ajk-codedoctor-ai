@@ -1,0 +1,67 @@
+# AJK CodeDoctor AI — Apache Rules for Static SPA Output (`dist/`) Only
+# Copyright (c) 2026 Ehtisham Ali Qadri. All Rights Reserved.
+#
+# IMPORTANT HOSTING NOTE:
+# AJK CodeDoctor AI is a full-stack React/Vite + Node.js/Express + SQLite application.
+# `.htaccess` CANNOT execute Node.js. In production, run the Node.js server (`npm start`)
+# behind Apache mod_proxy (see deploy/apache-vhost.conf.example) or Nginx (deploy/nginx.conf.example).
+# Use this file ONLY as defense-in-depth if Apache serves static assets from `dist/`.
+
+# Disable directory browsing
+Options -Indexes -ExecCGI
+
+# Force HTTPS when not on localhost
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+  # Do not rewrite existing files or API routes (API must be reverse-proxied to Node.js)
+  RewriteCond %{REQUEST_URI} !^/api/
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # SPA fallback for client routes
+  RewriteCond %{REQUEST_URI} !^/api/
+  RewriteRule ^ /index.html [L]
+</IfModule>
+
+# Block access to dotfiles, environment files, source directories, SQLite DBs, and private storage
+<FilesMatch "(^\.env|\.sqlite|\.sqlite-wal|\.sqlite-shm|\.bak$|\.log$|\.map$|package\.json|package-lock\.json|tsconfig\.json)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_alias.c>
+  RedirectMatch 403 ^/(\.git|storage|server|scripts|node_modules|tests|deploy|backups)(/|$)
+</IfModule>
+
+# Baseline Security Headers
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" "expr=%{HTTPS} == 'on'"
+</IfModule>
+
+# Compression for text assets
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/plain text/css application/javascript application/json image/svg+xml application/xml
+</IfModule>
+
+# Immutable caching for fingerprinted Vite assets
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType image/png "access plus 30 days"
+  ExpiresByType image/svg+xml "access plus 30 days"
+  ExpiresByType image/x-icon "access plus 30 days"
+</IfModule>

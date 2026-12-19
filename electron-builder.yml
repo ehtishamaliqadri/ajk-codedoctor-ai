@@ -1,0 +1,104 @@
+appId: com.ajkcodedoctor.ai
+productName: AJK CodeDoctor AI
+copyright: Copyright © 2026 Ehtisham Ali Qadri. All Rights Reserved.
+asar: true
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.png
+  - package.json
+  - "!node_modules/**"
+  - "!**/*.map"
+  - "!tests/**"
+  - "!storage/**"
+  - "!.env*"
+  - "!server/**"
+  - "!server.ts"
+  - "!scripts/**"
+  - "!installer/**"
+
+extraResources:
+  - from: AJK-CodeDoctor-AI
+    to: AJK-CodeDoctor-AI
+    filter:
+      - "**/*"
+      - "!tests/**"
+      - "!storage/history/*.sqlite"
+      - "!storage/reports/*.json"
+      - "!storage/temp/**"
+      - "!.git/**"
+      - "!.env"
+      - "!vendor/**"
+
+win:
+  icon: build/icon.ico
+  verifyUpdateCodeSignature: false
+  target:
+    - target: zip
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  artifactName: "AJK-CodeDoctor-AI-Setup-${version}.exe"
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: "AJK CodeDoctor AI"
+  uninstallDisplayName: "AJK CodeDoctor AI"
+  deleteAppDataOnUninstall: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  displayLanguageSelector: false
+
+portable:
+  artifactName: "AJK-CodeDoctor-AI-Portable-${version}.exe"
+
+linux:
+  icon: build/icon.png
+  category: Development
+  maintainer: Ehtisham Ali Qadri <support@ajkcodedoctor.local>
+  synopsis: Intelligent Code Analysis, Security Scanning & Deployment Readiness
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+    - target: rpm
+      arch:
+        - x64
+  artifactName: "AJK-CodeDoctor-AI-Linux-${version}-${arch}.${ext}"
+
+deb:
+  compression: gz
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  artifactName: "AJK-CodeDoctor-AI-macOS-${version}-${arch}.${ext}"

@@ -1,0 +1,14 @@
+/vendor/
+/storage/reports/*
+!/storage/reports/.gitkeep
+/storage/history/*
+!/storage/history/.gitkeep
+/storage/temp/*
+!/storage/temp/.gitkeep
+.env
+!tests/Fixtures/**/.env
+.phpunit.result.cache
+*.sqlite
+*.db
+.DS_Store
+Thumbs.db

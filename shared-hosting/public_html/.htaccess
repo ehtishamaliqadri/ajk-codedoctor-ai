@@ -1,0 +1,93 @@
+# =============================================================================
+# AJK CodeDoctor AI — Apache / cPanel Shared Hosting Rules (public_html)
+# Zero Node.js / npm / Nginx / Docker required.
+# Developer By: Ehtisham Ali Qadri
+# Copyright (c) 2026 AJK CodeDoctor AI. All Rights Reserved.
+# =============================================================================
+
+Options -Indexes -ExecCGI
+DirectoryIndex index.php index.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Force HTTPS on non-local hosts
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+  # Preserve Authorization Bearer header for PHP API requests on CGI/FastCGI cPanel hosts
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Block direct web access to private directories & config/storage internals
+  RewriteRule ^(config|storage|uploads|reports|api/scanner-engine)(/|$) - [F,L]
+
+  # Dynamic SEO endpoints served directly from MySQL
+  RewriteRule ^sitemap\.xml$ seo.php?file=sitemap.xml [L,QSA]
+  RewriteRule ^robots\.txt$ seo.php?file=robots.txt [L,QSA]
+  RewriteRule ^llm\.xml$ seo.php?file=llm.xml [L,QSA]
+  RewriteRule ^llms\.txt$ seo.php?file=llms.txt [L,QSA]
+
+  # Route all /api/* requests to PHP REST front controller
+  RewriteRule ^api(/.*)?$ api/index.php [L,QSA]
+
+  # Serve existing static files (assets, images, icons, installation, admin diagnostics)
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Route all remaining clean URLs to index.php (SSR SEO meta + React SPA fallback)
+  RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+# Block sensitive dotfiles, SQL dumps, backups, logs, config, and source maps
+<FilesMatch "(^\.env|\.sql$|\.sqlite|\.sqlite-wal|\.sqlite-shm|\.bak$|\.log$|\.map$|\.lock$|composer\.(json|lock)|package(-lock)?\.json|tsconfig\.json)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Security Headers
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" "expr=%{HTTPS} == 'on'"
+</IfModule>
+
+# Compression
+<IfModule mod_deflate.c>
+  <IfModule mod_filter.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/css application/javascript application/json image/svg+xml application/xml
+  </IfModule>
+</IfModule>
+
+# Cache Headers for fingerprinted assets
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType image/png "access plus 30 days"
+  ExpiresByType image/jpeg "access plus 30 days"
+  ExpiresByType image/webp "access plus 30 days"
+  ExpiresByType image/svg+xml "access plus 30 days"
+  ExpiresByType image/x-icon "access plus 30 days"
+</IfModule>
+
+# Correct MIME types
+<IfModule mod_mime.c>
+  AddType application/javascript .js .mjs
+  AddType text/css .css
+  AddType application/json .json
+  AddType image/webp .webp
+  AddType image/svg+xml .svg
+  AddType application/xml .xml
+</IfModule>

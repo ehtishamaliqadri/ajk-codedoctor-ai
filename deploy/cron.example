@@ -1,0 +1,8 @@
+# AJK CodeDoctor AI — Crontab Examples
+# Install with: crontab -e (replace paths and ensure .env is sourced)
+
+# Run persistent scheduled website monitor worker every 5 minutes (if MONITOR_WORKER_ENABLED="false" on web)
+*/5 * * * * cd /var/www/ajk-codedoctor-ai && set -a && . ./.env && set +a && npx tsx scripts/run-monitor-worker.ts --once >> /var/log/ajk-monitor.log 2>&1
+
+# Daily verified SQLite backup at 02:30 UTC
+30 2 * * * cd /var/www/ajk-codedoctor-ai && set -a && . ./.env && set +a && npx tsx scripts/backup-db.ts >> /var/log/ajk-backup.log 2>&1

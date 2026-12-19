@@ -1,0 +1,387 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:1169b360-678d-4aaf-831c-c8506fb1c19f",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-18T13:45:39.074Z",
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:generic/ajk-codedoctor-ai@0.1.0",
+      "name": "AJK CodeDoctor AI",
+      "version": "0.1.0",
+      "description": "Intelligent Code Analysis, Bug Detection & Deployment Readiness.",
+      "author": "Ehtisham Ali Qadri",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    "tools": [
+      {
+        "vendor": "Ehtisham Ali Qadri",
+        "name": "ajk-codedoctor-sbom-generator",
+        "version": "0.1.0"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/express@4.22.3",
+      "name": "express",
+      "version": "4.22.3",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/express@4.22.3",
+      "description": "Fast, unopinionated, minimalist web framework"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/jszip@3.10.2",
+      "name": "jszip",
+      "version": "3.10.2",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "(MIT OR GPL-3.0-or-later)"
+          }
+        }
+      ],
+      "purl": "pkg:npm/jszip@3.10.2",
+      "description": "Create, read and edit .zip files with JavaScript http://stuartk.com/jszip"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/lucide-react@0.546.0",
+      "name": "lucide-react",
+      "version": "0.546.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "purl": "pkg:npm/lucide-react@0.546.0",
+      "description": "A Lucide icon library package for React applications."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/react@19.3.1",
+      "name": "react",
+      "version": "19.3.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/react@19.3.1",
+      "description": "React is a JavaScript library for building user interfaces."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/react-dom@19.3.1",
+      "name": "react-dom",
+      "version": "19.3.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/react-dom@19.3.1",
+      "description": "React package for working with the DOM."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/sql.js@1.17.0",
+      "name": "sql.js",
+      "version": "1.17.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/sql.js@1.17.0",
+      "description": "SQLite library with support for opening and writing databases, prepared statements, and more. Compiled to WebAssembly with Emscripten, with JavaScript bindings."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40tailwindcss/vite@4.3.5",
+      "name": "@tailwindcss/vite",
+      "version": "4.3.5",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40tailwindcss/vite@4.3.5",
+      "description": "A utility-first CSS framework for rapidly building custom user interfaces."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40types/express@4.17.25",
+      "name": "@types/express",
+      "version": "4.17.25",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40types/express@4.17.25",
+      "description": "TypeScript definitions for express"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40types/node@22.20.8",
+      "name": "@types/node",
+      "version": "22.20.8",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40types/node@22.20.8",
+      "description": "TypeScript definitions for node"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40types/react@19.3.4",
+      "name": "@types/react",
+      "version": "19.3.4",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40types/react@19.3.4",
+      "description": "TypeScript definitions for react"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40types/react-dom@19.3.0",
+      "name": "@types/react-dom",
+      "version": "19.3.0",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40types/react-dom@19.3.0",
+      "description": "TypeScript definitions for react-dom"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40types/sql.js@1.16.1",
+      "name": "@types/sql.js",
+      "version": "1.16.1",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40types/sql.js@1.16.1",
+      "description": "TypeScript definitions for sql.js"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40vitejs/plugin-react@6.3.1",
+      "name": "@vitejs/plugin-react",
+      "version": "6.3.1",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40vitejs/plugin-react@6.3.1",
+      "description": "The default Vite plugin for React projects"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/autoprefixer@10.7.1",
+      "name": "autoprefixer",
+      "version": "10.7.1",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/autoprefixer@10.7.1",
+      "description": "Parse CSS and add vendor prefixes to CSS rules using values from the Can I Use website"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/electron@45.8.2",
+      "name": "electron",
+      "version": "45.8.2",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/electron@45.8.2",
+      "description": "Build cross platform desktop apps with JavaScript, HTML, and CSS"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/electron-builder@26.18.0",
+      "name": "electron-builder",
+      "version": "26.18.0",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/electron-builder@26.18.0",
+      "description": "A complete solution to package and build a ready for distribution Electron app for MacOS, Windows and Linux with “auto update” support out of the box"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/esbuild@0.25.12",
+      "name": "esbuild",
+      "version": "0.25.12",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/esbuild@0.25.12",
+      "description": "An extremely fast JavaScript and CSS bundler and minifier."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/tailwindcss@4.3.5",
+      "name": "tailwindcss",
+      "version": "4.3.5",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/tailwindcss@4.3.5",
+      "description": "A utility-first CSS framework for rapidly building custom user interfaces."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/tsx@4.23.16",
+      "name": "tsx",
+      "version": "4.23.16",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/tsx@4.23.16",
+      "description": "TypeScript Execute (tsx): Node.js enhanced with esbuild to run TypeScript & ESM files"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/typescript@7.1.2",
+      "name": "typescript",
+      "version": "7.1.2",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:npm/typescript@7.1.2",
+      "description": "TypeScript is a language for application scale JavaScript development"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/vite@8.4.4",
+      "name": "vite",
+      "version": "8.4.4",
+      "scope": "optional",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:npm/vite@8.4.4",
+      "description": "Native-ESM powered web dev build tool"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:composer/phpunit/phpunit@^10.5",
+      "name": "phpunit/phpunit",
+      "version": "^10.5",
+      "scope": "optional",
+      "purl": "pkg:composer/phpunit/phpunit@^10.5",
+      "description": "Declared PHP development/test dependency (not installed inside container; optional on PHP workstation)."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:composer/phpstan/phpstan@^1.12",
+      "name": "phpstan/phpstan",
+      "version": "^1.12",
+      "scope": "optional",
+      "purl": "pkg:composer/phpstan/phpstan@^1.12",
+      "description": "Declared PHP development/test dependency (not installed inside container; optional on PHP workstation)."
+    }
+  ]
+}

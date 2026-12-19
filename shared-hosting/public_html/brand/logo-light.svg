@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 52" width="240" height="52" fill="none">
+  <rect x="2" y="4" width="44" height="44" rx="11" fill="#0F172A"/>
+  <rect x="4" y="6" width="40" height="40" rx="9" stroke="#2563EB" stroke-width="1.5"/>
+  <path d="M24 12L35 16.5V26.5C35 33.2 30.2 38.6 24 41C17.8 38.6 13 33.2 13 26.5V16.5L24 12Z" fill="#2563EB"/>
+  <rect x="22.3" y="19" width="3.4" height="14" rx="1" fill="#F8FAFC"/>
+  <rect x="17" y="24.3" width="14" height="3.4" rx="1" fill="#F8FAFC"/>
+  <text x="56" y="26" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#0F172A" letter-spacing="-0.3">AJK CodeDoctor AI</text>
+  <text x="56" y="40" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">Code &amp; Website Security Platform</text>
+</svg>

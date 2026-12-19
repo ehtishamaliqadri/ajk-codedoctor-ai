@@ -1,0 +1,3 @@
+9b206475f4c9b1396c6f9ac69152c79741ebe70133230aafc6d64ecc7c610f3c  release/AJK CodeDoctor AI-0.1.0-win.zip
+6c87a701c9e29663e264c3fd0488469f9e4d7d488fd077f35a6ffe3889a76a34  release/win-unpacked/AJK CodeDoctor AI.exe
+6f700ca98aa3155a84526cb2b31d38b424102d1c4c4773783c01b596d6c8d612  release/win-unpacked/resources/app.asar

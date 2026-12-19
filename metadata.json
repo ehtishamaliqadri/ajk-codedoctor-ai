@@ -1,0 +1,8 @@
+{
+  "name": "AJK CodeDoctor AI",
+  "description": "Intelligent Code Analysis, Bug Detection \u0026 Deployment Readiness for PHP and Laravel projects. Created \u0026 Developed by Ehtisham Ali Qadri.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
