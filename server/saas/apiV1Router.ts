@@ -2021,7 +2021,14 @@ export function createApiV1Router(
     const mimeHeader = String(req.get('x-file-mime') || req.get('content-type') || '').toLowerCase();
     if (Buffer.isBuffer(req.body)) {
       const rawHeaderName = String(req.get('x-file-name') || '').trim();
-      const decodedName = rawHeaderName ? decodeURIComponent(rawHeaderName) : '';
+      let decodedName = '';
+      if (rawHeaderName) {
+        try {
+          decodedName = decodeURIComponent(rawHeaderName);
+        } catch {
+          throw new Error('Malformed percent-encoding in X-File-Name header.');
+        }
+      }
       return { fileName: decodedName, buf: req.body, mimeHeader };
     }
     const fileName = String(req.body?.file_name || '');

@@ -109,7 +109,7 @@ export function DocumentationView() {
         <section className="space-y-2">
           <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">1. Local PHP 8.2+ Quick Start</h2>
           <pre className="bg-slate-950 text-slate-100 p-4 rounded-lg text-xs font-mono overflow-x-auto">
-{`# Download AJK-CodeDoctor-AI-v0.1.0.zip from the Official Website view, extract, and run:
+{`# Download AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip from the Official Website view, extract, and run:
 cd AJK-CodeDoctor-AI
 composer install   # Optional; built-in PSR-4 fallback works offline
 php -S 127.0.0.1:8080 router.php`}

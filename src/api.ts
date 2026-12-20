@@ -500,8 +500,11 @@ export async function downloadPhpReleasePackage(): Promise<void> {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error || `Release download failed (${res.status})`);
   }
+  const cd = res.headers.get('content-disposition') || '';
+  const match = cd.match(/filename="?([^";]+)"?/i);
+  const fileName = match?.[1] ? match[1].trim() : 'AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip';
   const blob = await res.blob();
-  triggerBlobDownload(blob, 'AJK-CodeDoctor-AI-PHP-Web-Edition.zip');
+  triggerBlobDownload(blob, fileName);
 }
 
 export async function backupHistoryDatabase(): Promise<{ ok: boolean; canceled?: boolean; filePath?: string }> {

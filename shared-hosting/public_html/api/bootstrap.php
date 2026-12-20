@@ -1278,7 +1278,7 @@ function ajk_installer_mime_type(string $fileName): string
 function ajk_release_slot_extensions(): array
 {
     return [
-        'windows_setup' => ['.exe', '.msi'],
+        'windows_setup' => ['.exe'],
         'windows_msi' => ['.msi'],
         'windows_portable' => ['.exe', '.zip'],
         'windows_zip' => ['.zip'],

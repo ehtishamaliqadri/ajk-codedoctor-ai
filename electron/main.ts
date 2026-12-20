@@ -748,8 +748,8 @@ function registerIpcHandlers(): void {
       throw new Error('Bundled PHP CLI source package was not found.');
     }
     const saveRes = await dialog.showSaveDialog(mainWindow, {
-      title: 'Save AJK CodeDoctor AI PHP CLI Package',
-      defaultPath: 'AJK-CodeDoctor-AI-v0.1.0.zip',
+      title: 'Save AJK CodeDoctor AI PHP CLI Source Archive',
+      defaultPath: 'AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip',
       filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
     });
     if (saveRes.canceled || !saveRes.filePath) {

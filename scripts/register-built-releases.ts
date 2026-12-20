@@ -16,16 +16,18 @@ interface BuiltArtifactSpec {
   match: (fileName: string) => boolean;
 }
 
+const isSourceArchive = (f: string): boolean => /php[-_]?cli|source/i.test(f);
+
 const ARTIFACT_SPECS: BuiltArtifactSpec[] = [
   { slot: 'linux_appimage', match: (f) => /\.appimage$/i.test(f) },
   { slot: 'linux_deb', match: (f) => /\.deb$/i.test(f) },
   { slot: 'linux_rpm', match: (f) => /\.rpm$/i.test(f) },
   { slot: 'windows_setup', match: (f) => /setup.*\.exe$/i.test(f) && !/innosetup/i.test(f) },
   { slot: 'windows_portable', match: (f) => /portable.*\.exe$/i.test(f) },
-  { slot: 'windows_zip', match: (f) => /-win\.zip$/i.test(f) },
+  { slot: 'windows_zip', match: (f) => !isSourceArchive(f) && /(-win|windows.*)\.zip$/i.test(f) },
   { slot: 'windows_msi', match: (f) => /\.msi$/i.test(f) },
   { slot: 'mac_dmg', match: (f) => /\.dmg$/i.test(f) },
-  { slot: 'mac_zip', match: (f) => /macos.*\.zip$/i.test(f) },
+  { slot: 'mac_zip', match: (f) => !isSourceArchive(f) && /macos.*\.zip$/i.test(f) },
   { slot: 'mac_pkg', match: (f) => /\.pkg$/i.test(f) },
 ];
 

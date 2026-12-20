@@ -921,9 +921,9 @@ export function PublicDownloadsSection({
       {/* 2. Cross-Platform Verified PHP Bundle & Live Checksums */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-          <h2 className="font-display text-lg font-semibold">2. Cross-Platform PHP 8.2+ Release</h2>
+          <h2 className="font-display text-lg font-semibold">2. PHP 8.2+ CLI Source Code Archive (Not a Windows Installer)</h2>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Includes the 18-class PHP engine, CLI binary (<code className="font-mono">cli.php</code>), local SQLite history, and standalone PHP website (<code className="font-mono">website/</code>).
+            Contains the PHP source code, CLI runner (<code className="font-mono">cli.php</code>), and standalone PHP dashboard (<code className="font-mono">website/</code>). Requires PHP 8.2+ locally; this archive is separate from the installable Windows Desktop <code className="font-mono">.exe</code> / ZIP packages above.
           </p>
           <button
             type="button"
@@ -931,7 +931,7 @@ export function PublicDownloadsSection({
             className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
           >
             <Download className="w-4 h-4" />
-            Download AJK-CodeDoctor-AI-v0.1.0.zip
+            Download AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip
           </button>
         </div>
 

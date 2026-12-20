@@ -59,10 +59,9 @@ export const PRODUCT_FACTS = {
   category: 'AI-Assisted Code Analysis, Bug Detection, Security Analysis and Software Quality Tool',
   supportedOs: 'Windows 10 / Windows 11 (x64 Desktop) and PHP 8.2+ (Cross-Platform CLI)',
   defaultGithubRepo: '',
-  phpArchiveFilename: 'AJK-CodeDoctor-AI-v0.1.0.zip',
-  windowsZipFilename: 'AJK CodeDoctor AI-0.1.0-win.zip',
-  windowsZipSha256: '9b206475f4c9b1396c6f9ac69152c79741ebe70133230aafc6d64ecc7c610f3c',
-  windowsExeSha256: '6c87a701c9e29663e264c3fd0488469f9e4d7d488fd077f35a6ffe3889a76a34',
+  phpArchiveFilename: 'AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip',
+  windowsZipFilename: 'AJK-CodeDoctor-AI-Windows-0.1.0-x64.zip',
+  windowsSetupFilename: 'AJK-CodeDoctor-AI-Setup-0.1.0.exe',
 } as const;
 
 export const PUBLIC_PAGES: PublicPageSpec[] = [
@@ -640,7 +639,7 @@ echo htmlspecialchars($_GET["name"] ?? "", ENT_QUOTES, "UTF-8");`,
     eyebrow: 'Official Release · MIT License · SHA-256 Verified Artifacts',
     lead: 'Choose between the cross-platform PHP 8.2+ CLI & local dashboard package (available as an immediate ZIP download) and the Windows 10/11 x64 Desktop builds.',
     directAnswer:
-      'You can download the official AJK-CodeDoctor-AI-v0.1.0.zip PHP CLI & local dashboard package directly from this page, or build/download the Windows 10/11 x64 Desktop bundle (AJK CodeDoctor AI-0.1.0-win.zip) with published SHA-256 checksums.',
+      'You can download the AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip PHP CLI source-code archive directly from this page (not a Windows installer), or download verified Windows 10/11 x64 Desktop packages (AJK-CodeDoctor-AI-Setup-0.1.0.exe and AJK-CodeDoctor-AI-Windows-0.1.0-x64.zip) once uploaded by an administrator.',
     primaryKeyword: 'Download AJK CodeDoctor AI',
     secondaryKeywords: ['PHP code analyzer download', 'Windows code scanner download'],
     searchIntent: 'Transactional / Download',
@@ -651,13 +650,13 @@ echo htmlspecialchars($_GET["name"] ?? "", ENT_QUOTES, "UTF-8");`,
       {
         heading: 'System Requirements & Integrity Checksums',
         paragraphs: [
-          'Always verify downloaded archives against published SHA-256 checksums in SHA256SUMS.txt before execution.',
+          'Always verify downloaded desktop artifacts against the live SHA-256 checksums displayed on this page and in SHA256SUMS.windows.txt before execution.',
         ],
         bullets: [
-          'PHP CLI & Local Web Package (AJK-CodeDoctor-AI-v0.1.0.zip): Requires PHP 8.2+ with ext-json, ext-pdo_sqlite, ext-tokenizer, and ext-zip. Works offline with built-in PSR-4 fallback autoloading.',
-          'Windows Desktop Portable ZIP (AJK CodeDoctor AI-0.1.0-win.zip): Windows 10 / 11 (x64), ~4 GB RAM recommended. SHA-256: 9b206475f4c9b1396c6f9ac69152c79741ebe70133230aafc6d64ecc7c610f3c.',
-          'Windows Unpacked Executable (AJK CodeDoctor AI.exe): SHA-256: 6c87a701c9e29663e264c3fd0488469f9e4d7d488fd077f35a6ffe3889a76a34 (unsigned v0.1.0 release candidate; see Installation Guide regarding SmartScreen).',
-          'NSIS Installer & Inno Setup Targets: Configured in electron-builder.yml and installer/ajk-codedoctor-ai.iss for Windows host or GitHub Actions builds.',
+          'PHP CLI Source Archive (AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip): Source code only — not a Windows installer. Requires PHP 8.2+ with ext-json, ext-pdo_sqlite, ext-tokenizer, and ext-zip.',
+          'Windows Desktop Installer (AJK-CodeDoctor-AI-Setup-0.1.0.exe): Windows 10 / 11 (x64) NSIS Setup wizard built via electron-builder on a Windows runner.',
+          'Windows Desktop Archive (AJK-CodeDoctor-AI-Windows-0.1.0-x64.zip): Windows 10 / 11 (x64) portable desktop ZIP containing the packaged Electron app.',
+          'NSIS Installer & Inno Setup Targets: Configured in electron-builder.yml, installer/ajk-codedoctor-ai.iss, and .github/workflows/windows-release.yml for Windows runners.',
         ],
       },
     ],
@@ -682,7 +681,7 @@ echo htmlspecialchars($_GET["name"] ?? "", ENT_QUOTES, "UTF-8");`,
     eyebrow: 'Offline Setup · Zero External API Keys Required',
     lead: 'Install AJK CodeDoctor AI locally on Windows 10/11 or launch the standalone PHP 8.2+ package in minutes—even in air-gapped environments without Composer internet access.',
     directAnswer:
-      'To install on Windows, extract AJK CodeDoctor AI-0.1.0-win.zip after verifying SHA256SUMS.txt and launch AJK CodeDoctor AI.exe. To run the PHP edition, ensure PHP 8.2+ is installed, extract AJK-CodeDoctor-AI-v0.1.0.zip, and run php cli.php or php -S 127.0.0.1:8080 router.php.',
+      'To install on Windows, verify the live SHA-256 digest shown on /download (or SHA256SUMS.windows.txt) and run AJK-CodeDoctor-AI-Setup-0.1.0.exe or extract AJK-CodeDoctor-AI-Windows-0.1.0-x64.zip. To run the PHP CLI source edition, ensure PHP 8.2+ is installed, extract AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip, and run php cli.php or php -S 127.0.0.1:8080 router.php.',
     primaryKeyword: 'Install AJK CodeDoctor AI',
     secondaryKeywords: ['PHP local static analyzer setup', 'Windows code scanner install'],
     searchIntent: 'Informational',
@@ -691,13 +690,13 @@ echo htmlspecialchars($_GET["name"] ?? "", ENT_QUOTES, "UTF-8");`,
     changefreq: 'monthly',
     sections: [
       {
-        heading: '1. Windows 10 / 11 (x64) Portable Bundle Setup',
+        heading: '1. Windows 10 / 11 (x64) Desktop Setup & Archive',
         paragraphs: [
-          'Verify the archive checksum in PowerShell before extracting to a permanent user directory:',
+          'Verify the installer or desktop archive checksum in PowerShell against the published digest on /download or SHA256SUMS.windows.txt before running:',
         ],
-        codeBlock: `Get-FileHash "AJK CodeDoctor AI-0.1.0-win.zip" -Algorithm SHA256
-# Expected: 9b206475f4c9b1396c6f9ac69152c79741ebe70133230aafc6d64ecc7c610f3c
-# Extract to C:\\Users\\<You>\\Apps\\AJK-CodeDoctor-AI\\ and run AJK CodeDoctor AI.exe`,
+        codeBlock: `Get-FileHash "AJK-CodeDoctor-AI-Setup-0.1.0.exe" -Algorithm SHA256
+Get-FileHash "AJK-CodeDoctor-AI-Windows-0.1.0-x64.zip" -Algorithm SHA256
+# Compare against the live checksum on /download or SHA256SUMS.windows.txt`,
       },
       {
         heading: '2. PHP 8.2+ CLI & Local Web Dashboard Setup',
@@ -856,7 +855,7 @@ php cli.php clear-history`,
       {
         question: 'How can users install it?',
         answer:
-          'Extract the Windows x64 portable ZIP bundle and run AJK CodeDoctor AI.exe, or download AJK-CodeDoctor-AI-v0.1.0.zip and run php cli.php or php -S 127.0.0.1:8080 router.php on PHP 8.2+.',
+          'Run AJK-CodeDoctor-AI-Setup-0.1.0.exe or extract AJK-CodeDoctor-AI-Windows-0.1.0-x64.zip on Windows x64, or download the separate PHP CLI source archive (AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip) and run php cli.php or php -S 127.0.0.1:8080 router.php on PHP 8.2+.',
       },
       {
         question: 'What Windows versions are supported?',
@@ -1036,7 +1035,7 @@ php cli.php clear-history`,
       {
         heading: 'Highlights & Packaging Status',
         paragraphs: [
-          'Version 0.1.0 ships the self-contained Windows x64 portable bundle (AJK CodeDoctor AI-0.1.0-win.zip) and the cross-platform PHP 8.2+ package (AJK-CodeDoctor-AI-v0.1.0.zip).',
+          'Version 0.1.0 separates the Windows x64 desktop packages (AJK-CodeDoctor-AI-Setup-0.1.0.exe, AJK-CodeDoctor-AI-Portable-0.1.0.exe, and AJK-CodeDoctor-AI-Windows-0.1.0-x64.zip) from the PHP 8.2+ CLI source-code archive (AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip).',
           'NSIS and Inno Setup .exe installers are fully configured in electron-builder.yml, installer/ajk-codedoctor-ai.iss, and .github/workflows/windows-release.yml for Windows runners; unsigned builds display standard Windows SmartScreen warnings until signed via Authenticode.',
         ],
       },

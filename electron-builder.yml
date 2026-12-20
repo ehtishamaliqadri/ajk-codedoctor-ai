@@ -38,6 +38,7 @@ extraResources:
 win:
   icon: build/icon.ico
   verifyUpdateCodeSignature: false
+  artifactName: "AJK-CodeDoctor-AI-Windows-${version}-${arch}.${ext}"
   target:
     - target: zip
       arch:

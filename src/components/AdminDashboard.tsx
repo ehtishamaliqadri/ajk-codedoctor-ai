@@ -1804,7 +1804,7 @@ export function AdminDashboard({
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     {[
-                      ['windows_setup', 'Win Setup (.exe)', '.exe,.msi'],
+                      ['windows_setup', 'Win Setup (.exe)', '.exe'],
                       ['windows_msi', 'Win Enterprise (.msi)', '.msi'],
                       ['windows_portable', 'Win Portable (.exe)', '.exe,.zip'],
                       ['windows_zip', 'Win Archive (.zip)', '.zip'],

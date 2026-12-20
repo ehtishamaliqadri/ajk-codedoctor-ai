@@ -1092,7 +1092,7 @@ async function startServer() {
     res.send(generateJsonReport(scan));
   });
 
-  app.get('/api/download-release', async (_req, res) => {
+  const handlePhpCliSourceDownload: express.RequestHandler = async (req, res) => {
     const settings = platformStore.getAllSettings();
     if (!settings.downloads_enabled) {
       res.status(403).json({ error: 'Software downloads are disabled by the administrator.' });
@@ -1119,10 +1119,23 @@ async function startServer() {
     };
     addDirToZip(PHP_REPO_DIR, '');
     const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    const sha256 = sha256Buffer(buffer);
+    const archiveName = 'AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip';
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="AJK-CodeDoctor-AI-v0.1.0.zip"');
+    res.setHeader('Content-Length', String(buffer.byteLength));
+    res.setHeader('Content-Disposition', `attachment; filename="${archiveName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Artifact-Kind', 'php-cli-source');
+    res.setHeader('X-Artifact-SHA256', sha256);
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
     res.send(buffer);
-  });
+  };
+  app.get('/api/download-release', handlePhpCliSourceDownload);
+  app.head('/api/download-release', handlePhpCliSourceDownload);
 
   // --- Configured SEO 301 / 302 Redirects (Prior to SSR/Vite Routing) ---
 
