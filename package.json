@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Intelligent Code Analysis, Bug Detection & Deployment Readiness.",
   "author": "Ehtisham Ali Qadri",
-  "homepage": "https://github.com/ajk-codedoctor/ajk-codedoctor-ai",
+  "homepage": "https://github.com/ehtishamaliqadri/ajk-codedoctor-ai",
   "license": "MIT",
   "main": "dist-electron/main.cjs",
   "type": "module",

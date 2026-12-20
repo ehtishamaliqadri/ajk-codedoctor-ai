@@ -6,6 +6,7 @@
  * Copyright (c) 2026 Ehtisham Ali Qadri. All Rights Reserved.
  */
 
+import crypto from 'node:crypto';
 import {
   buildJsonLdDocument,
   resolveCanonicalUrl,
@@ -20,6 +21,58 @@ import {
   PUBLIC_PAGES,
   type PublicPageSpec,
 } from '../../src/seo/siteCatalog.ts';
+
+export interface InjectRouteSeoOptions {
+  cspNonce?: string;
+}
+
+const GA4_MEASUREMENT_ID_RE = /^G-[A-Z0-9]{6,14}$/i;
+const SAFE_CSP_NONCE_RE = /^[A-Za-z0-9+/=_-]{16,128}$/;
+
+export function isValidGa4MeasurementId(raw: string | undefined): boolean {
+  return GA4_MEASUREMENT_ID_RE.test(String(raw || '').trim());
+}
+
+export function generateCspNonce(): string {
+  return crypto.randomBytes(16).toString('base64');
+}
+
+export function buildContentSecurityPolicyHeader(options: {
+  isProd: boolean;
+  ga4Enabled?: boolean;
+  cspNonce?: string;
+}): string {
+  const ga4Enabled = Boolean(options.ga4Enabled);
+  const validNonce =
+    options.cspNonce && SAFE_CSP_NONCE_RE.test(options.cspNonce) ? options.cspNonce : '';
+
+  let scriptSrc: string;
+  if (options.isProd) {
+    if (ga4Enabled && validNonce) {
+      scriptSrc = `script-src 'self' 'nonce-${validNonce}' https://www.googletagmanager.com`;
+    } else if (ga4Enabled) {
+      scriptSrc = "script-src 'self' https://www.googletagmanager.com";
+    } else {
+      scriptSrc = "script-src 'self'";
+    }
+  } else {
+    // Keep Vite dev HMR inline preamble working without adding a nonce (nonces disable 'unsafe-inline')
+    scriptSrc = ga4Enabled
+      ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com"
+      : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+  }
+
+  return [
+    "default-src 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "connect-src 'self' https: wss:",
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join('; ');
+}
 
 function escapeHtml(str: string): string {
   return str
@@ -113,8 +166,9 @@ export function injectRouteSeoIntoHtml(
   reqPath: string,
   reqOrigin: string,
   settings: SeoGlobalSettings,
-  overrides: SeoPageOverride[]
-): { html: string; statusCode: number; isPrivate: boolean } {
+  overrides: SeoPageOverride[],
+  options?: InjectRouteSeoOptions
+): { html: string; statusCode: number; isPrivate: boolean; ga4Injected: boolean } {
   const cleanPath = normalizePublicPath(reqPath);
   const cleanOrigin = (settings.canonical_base_url || reqOrigin).replace(/\/+$/, '');
   const isPrivate = isPrivateWorkbenchPath(cleanPath);
@@ -138,7 +192,7 @@ export function injectRouteSeoIntoHtml(
       .replace(/<meta\s+name=["']twitter:[^"']+["'][^>]*>/gi, '')
       .replace('</head>', `    ${privateHeadTags}\n  </head>`);
 
-    return { html: out, statusCode: 200, isPrivate: true };
+    return { html: out, statusCode: 200, isPrivate: true, ga4Injected: false };
   }
 
   // Unknown public path -> clean 404 SEO response (noindex)
@@ -155,7 +209,7 @@ export function injectRouteSeoIntoHtml(
       .replace(/<meta\s+name=["']description["'][^>]*>/gi, '')
       .replace('</head>', `    ${notFoundHead}\n  </head>`)
       .replace('<div id="root"></div>', notFoundBody);
-    return { html: out, statusCode: 404, isPrivate: false };
+    return { html: out, statusCode: 404, isPrivate: false, ga4Injected: false };
   }
 
   const meta = resolveEffectivePageMeta(page, cleanOrigin, settings, override);
@@ -177,8 +231,13 @@ export function injectRouteSeoIntoHtml(
     verificationTags.push(`<meta name="msvalidate.01" content="${escapeHtml(settings.bing_site_verification)}" />`);
   }
 
-  const ga4Tag = /^G-[A-Z0-9]{6,14}$/i.test(settings.ga4_measurement_id)
-    ? `\n    <script async src="https://www.googletagmanager.com/gtag/js?id=${escapeHtml(settings.ga4_measurement_id)}"></script>\n    <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${escapeHtml(settings.ga4_measurement_id)}');</script>`
+  const ga4Id = String(settings.ga4_measurement_id || '').trim();
+  const ga4Valid = isValidGa4MeasurementId(ga4Id);
+  const safeNonce =
+    options?.cspNonce && SAFE_CSP_NONCE_RE.test(options.cspNonce) ? options.cspNonce : '';
+  const nonceAttr = safeNonce ? ` nonce="${escapeHtml(safeNonce)}"` : '';
+  const ga4Tag = ga4Valid
+    ? `\n    <script${nonceAttr} async src="https://www.googletagmanager.com/gtag/js?id=${escapeHtml(ga4Id)}"></script>\n    <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${escapeHtml(ga4Id)}');</script>`
     : '';
 
   const headTags = [
@@ -214,5 +273,5 @@ export function injectRouteSeoIntoHtml(
     .replace('</head>', `    ${headTags}\n  </head>`)
     .replace('<div id="root"></div>', `<div id="root">${renderSemanticFallbackHtml(page)}</div>`);
 
-  return { html: out, statusCode: 200, isPrivate: false };
+  return { html: out, statusCode: 200, isPrivate: false, ga4Injected: ga4Valid };
 }

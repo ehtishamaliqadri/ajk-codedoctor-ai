@@ -23,9 +23,101 @@ session_set_cookie_params([
 ]);
 session_start();
 
+// Ensure CSRF token exists for the admin diagnostics login form
+if (empty($_SESSION['ajk_diag_csrf']) || !is_string($_SESSION['ajk_diag_csrf'])) {
+    $_SESSION['ajk_diag_csrf'] = bin2hex(random_bytes(32));
+}
+
+/** @return array{blocked: bool, retry_after: int} */
+function ajk_diag_check_rate_limit(string $ipHash, string $file, int $maxAttempts = 5, int $windowSec = 900): array
+{
+    $now = time();
+    if (!is_file($file)) {
+        return ['blocked' => false, 'retry_after' => 0];
+    }
+    $fp = @fopen($file, 'rb');
+    if (!$fp) {
+        return ['blocked' => false, 'retry_after' => 0];
+    }
+    @flock($fp, LOCK_SH);
+    $raw = (string) stream_get_contents($fp);
+    @flock($fp, LOCK_UN);
+    fclose($fp);
+
+    $data = json_decode($raw, true);
+    if (!is_array($data) || !isset($data[$ipHash]) || !is_array($data[$ipHash])) {
+        return ['blocked' => false, 'retry_after' => 0];
+    }
+    $recent = array_values(array_filter(
+        array_map('intval', $data[$ipHash]),
+        static fn(int $ts): bool => $ts > ($now - $windowSec)
+    ));
+    if (count($recent) >= $maxAttempts) {
+        $oldest = min($recent);
+        return ['blocked' => true, 'retry_after' => max(1, ($oldest + $windowSec) - $now)];
+    }
+    return ['blocked' => false, 'retry_after' => 0];
+}
+
+function ajk_diag_record_attempt(string $ipHash, string $file, bool $success, int $windowSec = 900): void
+{
+    $dir = dirname($file);
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0750, true);
+    }
+    $fp = @fopen($file, 'c+');
+    if (!$fp) {
+        return;
+    }
+    if (!@flock($fp, LOCK_EX)) {
+        fclose($fp);
+        return;
+    }
+    $raw = (string) stream_get_contents($fp);
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        $data = [];
+    }
+    $now = time();
+    foreach ($data as $k => $timestamps) {
+        if (!is_array($timestamps)) {
+            unset($data[$k]);
+            continue;
+        }
+        $kept = array_values(array_filter(
+            array_map('intval', $timestamps),
+            static fn(int $ts): bool => $ts > ($now - $windowSec)
+        ));
+        if ($kept === []) {
+            unset($data[$k]);
+        } else {
+            $data[$k] = $kept;
+        }
+    }
+    if ($success) {
+        unset($data[$ipHash]);
+    } else {
+        $list = $data[$ipHash] ?? [];
+        $list[] = $now;
+        $data[$ipHash] = $list;
+    }
+    if (count($data) > 5000) {
+        $data = array_slice($data, -5000, null, true);
+    }
+    ftruncate($fp, 0);
+    rewind($fp);
+    fwrite($fp, (string) json_encode($data));
+    fflush($fp);
+    @flock($fp, LOCK_UN);
+    fclose($fp);
+}
+
 // Protect diagnostics strictly behind authenticated administrator credentials
 $authed = false;
 $loginErr = '';
+$diagRateFile = AJK_STORAGE_DIR . '/logs/diag_login_attempts.json';
+$diagIpHash = hash('sha256', (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+
 if (isset($_GET['logout'])) {
     $_SESSION = [];
     session_destroy();
@@ -34,19 +126,33 @@ if (isset($_GET['logout'])) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['email'], $_POST['password'])) {
-    if (ajk_is_configured()) {
-        $email = strtolower(trim((string) $_POST['email']));
-        $pass = (string) $_POST['password'];
-        $user = ajk_query_one("SELECT * FROM users WHERE email = ? AND role = 'admin' AND deleted_at IS NULL LIMIT 1", [$email]);
-        if ($user && ajk_verify_password($pass, (string) ($user['password_hash'] ?? ''))) {
-            session_regenerate_id(true);
-            $_SESSION['ajk_diag_admin_id'] = (string) $user['id'];
-            $_SESSION['ajk_diag_admin_email'] = (string) $user['email'];
-        } else {
-            $loginErr = 'Invalid administrator credentials.';
-        }
+    $csrfSubmitted = (string) ($_POST['csrf_token'] ?? '');
+    if (!hash_equals((string) $_SESSION['ajk_diag_csrf'], $csrfSubmitted)) {
+        http_response_code(403);
+        $loginErr = 'Invalid or expired form token. Please refresh the page and try again.';
     } else {
-        $loginErr = 'Database not configured yet. Complete /installation/ first.';
+        $rate = ajk_diag_check_rate_limit($diagIpHash, $diagRateFile);
+        if ($rate['blocked']) {
+            http_response_code(429);
+            header('Retry-After: ' . $rate['retry_after']);
+            $loginErr = 'Too many failed sign-in attempts. Please wait before trying again.';
+        } elseif (ajk_is_configured()) {
+            $email = strtolower(trim((string) $_POST['email']));
+            $pass = (string) $_POST['password'];
+            $user = ajk_query_one("SELECT * FROM users WHERE email = ? AND role = 'admin' AND deleted_at IS NULL LIMIT 1", [$email]);
+            if ($user && ajk_verify_password($pass, (string) ($user['password_hash'] ?? ''))) {
+                ajk_diag_record_attempt($diagIpHash, $diagRateFile, true);
+                session_regenerate_id(true);
+                $_SESSION['ajk_diag_csrf'] = bin2hex(random_bytes(32));
+                $_SESSION['ajk_diag_admin_id'] = (string) $user['id'];
+                $_SESSION['ajk_diag_admin_email'] = (string) $user['email'];
+            } else {
+                ajk_diag_record_attempt($diagIpHash, $diagRateFile, false);
+                $loginErr = 'Invalid administrator credentials.';
+            }
+        } else {
+            $loginErr = 'Database not configured yet. Complete /installation/ first.';
+        }
     }
 }
 
@@ -60,10 +166,12 @@ header('X-Robots-Tag: noindex, nofollow');
 header('Cache-Control: no-store');
 
 if (!$authed) {
+    $csrfField = htmlspecialchars((string) $_SESSION['ajk_diag_csrf'], ENT_QUOTES, 'UTF-8');
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Admin Login — Hosting Diagnostics</title>';
     echo '<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}form{background:#1e293b;padding:2rem;border-radius:12px;width:100%;max-width:360px;box-sizing:border-box}input{width:100%;padding:.65rem;margin:.4rem 0 1rem;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;box-sizing:border-box}button{width:100%;padding:.7rem;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}.err{color:#fca5a5;font-size:.85rem;margin-bottom:.75rem}</style></head><body>';
     echo '<form method="post"><h2 style="margin-top:0">Hosting Diagnostics</h2><p style="font-size:.85rem;color:#94a3b8">Administrator sign-in required. Sensitive server details are never public.</p>';
     if ($loginErr !== '') echo '<div class="err">' . htmlspecialchars($loginErr, ENT_QUOTES) . '</div>';
+    echo '<input type="hidden" name="csrf_token" value="' . $csrfField . '">';
     echo '<label>Admin Email</label><input type="email" name="email" required><label>Password</label><input type="password" name="password" required><button type="submit">Sign In</button></form></body></html>';
     exit;
 }

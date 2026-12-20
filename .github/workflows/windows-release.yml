@@ -138,9 +138,15 @@ jobs:
           $p1 = Start-Process -FilePath $installedExe -PassThru
           Start-Sleep -Seconds 6
           if ($p1.HasExited) { throw "App exited unexpectedly on first launch (code $($p1.ExitCode))" }
-          $p1.CloseMainWindow() | Out-Null
-          Start-Sleep -Seconds 2
-          if (-not $p1.HasExited) { Stop-Process -Id $p1.Id -Force }
+          try {
+            if ($p1.CloseMainWindow()) {
+              $p1.WaitForExit(3000) | Out-Null
+            }
+          } catch {
+            # Window may not yet have a visible handle (show: false during startup)
+          }
+          if (-not $p1.HasExited) { Stop-Process -Id $p1.Id -Force -ErrorAction SilentlyContinue }
+          $p1.WaitForExit(5000) | Out-Null
 
           Write-Host "Checking local userData storage..."
           if (-not (Test-Path $userDataDir)) { throw "Missing userData directory: $userDataDir" }
@@ -150,18 +156,42 @@ jobs:
           $p2 = Start-Process -FilePath $installedExe -PassThru
           Start-Sleep -Seconds 5
           if ($p2.HasExited) { throw "App exited unexpectedly on restart (code $($p2.ExitCode))" }
-          Stop-Process -Id $p2.Id -Force
+          try {
+            if ($p2.CloseMainWindow()) {
+              $p2.WaitForExit(3000) | Out-Null
+            }
+          } catch {
+            # Window may not yet have a visible handle (show: false during startup)
+          }
+          if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue }
+          $p2.WaitForExit(5000) | Out-Null
 
           $uninstaller = Get-ChildItem -Path $installDir -Filter "Uninstall*.exe" | Select-Object -First 1
           if (-not $uninstaller) { throw "Uninstaller not found in $installDir" }
           Write-Host "Running silent uninstaller $($uninstaller.FullName) ..."
           $unProc = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
           if ($unProc.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($unProc.ExitCode)" }
-          Start-Sleep -Seconds 3
+
+          # NSIS copies itself to a temp child uninstaller process and returns early;
+          # wait up to 60 seconds for the executable removal and child process exit.
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline) {
+            $exePresent = Test-Path $installedExe
+            $childUninst = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+              $_.ProcessName -match '^(Au_|_un|Uninstall)'
+            }
+            if (-not $exePresent -and -not $childUninst) {
+              break
+            }
+            Start-Sleep -Milliseconds 500
+          }
+          if (Test-Path $installedExe) {
+            throw "Silent uninstall did not remove installed executable: $installedExe"
+          }
 
           if (-not (Test-Path $markerFile)) { throw "User data marker was deleted during uninstall!" }
           Remove-Item -Path $markerFile -Force
-          Write-Host "Verified install, launch, userData storage, restart, uninstall, and user data preservation."
+          Write-Host "Verified install, launch, userData storage, restart, uninstall removal, and user data preservation."
 
       - name: Log artifact sizes and generate SHA-256 checksums for Windows release artifacts
         shell: powershell

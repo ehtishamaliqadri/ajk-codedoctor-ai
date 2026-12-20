@@ -25,6 +25,7 @@ const ARTIFACT_SPECS: BuiltArtifactSpec[] = [
   { slot: 'windows_zip', match: (f) => /-win\.zip$/i.test(f) },
   { slot: 'windows_msi', match: (f) => /\.msi$/i.test(f) },
   { slot: 'mac_dmg', match: (f) => /\.dmg$/i.test(f) },
+  { slot: 'mac_zip', match: (f) => /macos.*\.zip$/i.test(f) },
   { slot: 'mac_pkg', match: (f) => /\.pkg$/i.test(f) },
 ];
 
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
       'Verified cross-platform Electron desktop release built with bundled local analysis engine, SSRF-guarded SEO auditing, and real-time workspace synchronization.',
     channel: 'stable',
     architecture: 'x64',
-    min_os: 'Linux x86_64 (.AppImage / Debian .deb); Windows 10/11 & macOS via admin upload',
+    min_os: 'Windows 10/11 x64, Linux x86_64 (.AppImage / .deb / .rpm), macOS (x64 / arm64 .dmg / .zip)',
     os_platform: 'cross-platform',
     access_level: 'public',
     is_latest: true,

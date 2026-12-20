@@ -14,10 +14,23 @@ import JSZip from 'jszip';
 import { SqliteScanStore } from '../server/db/sqliteStore.ts';
 import { extractZipInMemorySafely } from '../server/engine/securityUtils.ts';
 import { createApiV1Router } from '../server/saas/apiV1Router.ts';
-import { ADMIN_SESSION_COOKIE, CSRF_COOKIE_NAME, USER_SESSION_COOKIE } from '../server/saas/httpAuthSecurity.ts';
+import {
+  ADMIN_SESSION_COOKIE,
+  CSRF_COOKIE_NAME,
+  isHttpsRequest,
+  setScopedSessionCookies,
+  USER_SESSION_COOKIE,
+} from '../server/saas/httpAuthSecurity.ts';
 import { PlatformSqliteStore } from '../server/saas/platformStore.ts';
 import { checkUploadAndScanQuota } from '../server/saas/quotaEngine.ts';
 import { parseAndValidatePublicUrl } from '../server/scanner/ssrfGuard.ts';
+import { buildDefaultSeoSettings } from '../server/seo/seoStore.ts';
+import {
+  buildContentSecurityPolicyHeader,
+  generateCspNonce,
+  injectRouteSeoIntoHtml,
+  isValidGa4MeasurementId,
+} from '../server/seo/ssrHtml.ts';
 
 function extractSetCookies(res: Response): Record<string, { value: string; raw: string }> {
   const out: Record<string, { value: string; raw: string }> = {};
@@ -417,4 +430,159 @@ test('SSRF blocker, ZIP Slip path traversal guard, quota caps, and Binance webho
   } finally {
     await env.close();
   }
+});
+
+test('isHttpsRequest, HSTS, and Secure cookies strictly honor Express trust proxy and ignore spoofed X-Forwarded-Proto', async () => {
+  const runProbe = async (
+    trustProxy: boolean | number | string,
+    headers: Record<string, string> = {}
+  ): Promise<{ isHttps: boolean; protocol: string; hasHsts: boolean; setCookie: string[] }> => {
+    const app = express();
+    app.set('trust proxy', trustProxy);
+    app.get('/probe', (req, res) => {
+      const https = isHttpsRequest(req);
+      if (https) {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      }
+      setScopedSessionCookies(req, res, 'user', 'tok_test_value', 3600);
+      res.json({ isHttps: https, protocol: req.protocol });
+    });
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    try {
+      const res = await fetch(`http://127.0.0.1:${addr.port}/probe`, { headers });
+      const data = (await res.json()) as { isHttps: boolean; protocol: string };
+      const headersObj = res.headers as unknown as { getSetCookie?: () => string[] };
+      const setCookie = typeof headersObj.getSetCookie === 'function' ? headersObj.getSetCookie() : [];
+      return {
+        isHttps: data.isHttps,
+        protocol: data.protocol,
+        hasHsts: res.headers.has('strict-transport-security'),
+        setCookie,
+      };
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  };
+
+  // 1. Direct HTTP with trust proxy disabled
+  const directHttp = await runProbe(false);
+  assert.equal(directHttp.isHttps, false);
+  assert.equal(directHttp.protocol, 'http');
+  assert.equal(directHttp.hasHsts, false);
+  assert.ok(directHttp.setCookie.every((c) => !/;\s*Secure\b/i.test(c)));
+  assert.ok(directHttp.setCookie.every((c) => /SameSite=Lax/i.test(c)));
+
+  // 2. Spoofed X-Forwarded-Proto: https with trust proxy disabled MUST be ignored
+  const spoofedDirect = await runProbe(false, { 'X-Forwarded-Proto': 'https' });
+  assert.equal(spoofedDirect.isHttps, false);
+  assert.equal(spoofedDirect.protocol, 'http');
+  assert.equal(spoofedDirect.hasHsts, false);
+  assert.ok(spoofedDirect.setCookie.every((c) => !/;\s*Secure\b/i.test(c)));
+
+  // 3. Trusted proxy forwarding HTTP
+  const trustedProxyHttp = await runProbe('loopback', { 'X-Forwarded-Proto': 'http' });
+  assert.equal(trustedProxyHttp.isHttps, false);
+  assert.equal(trustedProxyHttp.hasHsts, false);
+  assert.ok(trustedProxyHttp.setCookie.every((c) => !/;\s*Secure\b/i.test(c)));
+
+  // 4. Trusted proxy forwarding HTTPS (loopback and 1-hop)
+  for (const [tp, protoVal] of [
+    ['loopback', 'https'],
+    [1, 'https, http'],
+    ['loopback', 'HTTPS'],
+  ] as const) {
+    const trustedProxyHttps = await runProbe(tp, { 'X-Forwarded-Proto': protoVal });
+    assert.equal(trustedProxyHttps.isHttps, true);
+    assert.equal(trustedProxyHttps.hasHsts, true);
+    assert.ok(trustedProxyHttps.setCookie.every((c) => /;\s*Secure\b/i.test(c)));
+    assert.ok(trustedProxyHttps.setCookie.every((c) => /SameSite=None/i.test(c)));
+  }
+
+  // 5. Non-matching trusted proxy CIDR/IP ignores spoofed forwarding header from loopback client
+  const untrustedSource = await runProbe('10.20.30.40', { 'X-Forwarded-Proto': 'https' });
+  assert.equal(untrustedSource.isHttps, false);
+  assert.equal(untrustedSource.hasHsts, false);
+  assert.ok(untrustedSource.setCookie.every((c) => !/;\s*Secure\b/i.test(c)));
+
+  // 6. Direct HTTPS (TLS socket simulation)
+  const tlsReq = {
+    secure: true,
+    protocol: 'https',
+    get: () => undefined,
+    headers: {},
+  } as unknown as express.Request;
+  assert.equal(isHttpsRequest(tlsReq), true);
+});
+
+test('Production CSP and SSR HTML handle GA4 securely with per-response nonces without unsafe-inline or unsafe-eval', () => {
+  const template =
+    '<!doctype html><html lang="en"><head><title>Old</title><meta name="description" content="old" /></head><body><div id="root"></div></body></html>';
+  const baseSettings = buildDefaultSeoSettings('https://ajkcodedoctor.example');
+
+  // 1. GA4 disabled: strict script-src 'self', no nonce, no googletagmanager, no GA4 scripts
+  const disabledCsp = buildContentSecurityPolicyHeader({ isProd: true, ga4Enabled: false });
+  assert.match(disabledCsp, /script-src 'self';/);
+  assert.doesNotMatch(disabledCsp, /unsafe-inline.*googletagmanager|script-src[^;]*unsafe-inline/);
+  assert.doesNotMatch(disabledCsp, /unsafe-eval/);
+  assert.doesNotMatch(disabledCsp, /googletagmanager\.com/);
+  assert.doesNotMatch(disabledCsp, /'nonce-/);
+
+  const disabledHtml = injectRouteSeoIntoHtml(template, '/', 'https://ajkcodedoctor.example', baseSettings, []);
+  assert.equal(disabledHtml.ga4Injected, false);
+  assert.doesNotMatch(disabledHtml.html, /googletagmanager\.com/);
+  assert.doesNotMatch(disabledHtml.html, /window\.dataLayer/);
+
+  // 2. GA4 enabled with valid measurement ID + per-response nonce
+  const ga4Settings = { ...baseSettings, ga4_measurement_id: 'G-AB12CD34EF' };
+  assert.equal(isValidGa4MeasurementId(ga4Settings.ga4_measurement_id), true);
+  assert.equal(isValidGa4MeasurementId('G-BAD"><script>'), false);
+
+  const nonce1 = generateCspNonce();
+  const nonce2 = generateCspNonce();
+  assert.notEqual(nonce1, nonce2);
+
+  const enabledCsp = buildContentSecurityPolicyHeader({ isProd: true, ga4Enabled: true, cspNonce: nonce1 });
+  assert.ok(enabledCsp.includes(`script-src 'self' 'nonce-${nonce1}' https://www.googletagmanager.com;`));
+  assert.doesNotMatch(enabledCsp, /script-src[^;]*unsafe-inline/);
+  assert.doesNotMatch(enabledCsp, /unsafe-eval/);
+
+  const enabledHtml = injectRouteSeoIntoHtml(template, '/', 'https://ajkcodedoctor.example', ga4Settings, [], {
+    cspNonce: nonce1,
+  });
+  assert.equal(enabledHtml.ga4Injected, true);
+  assert.ok(enabledHtml.html.includes(`<script nonce="${nonce1}" async src="https://www.googletagmanager.com/gtag/js?id=G-AB12CD34EF"></script>`));
+  assert.ok(enabledHtml.html.includes(`<script nonce="${nonce1}">window.dataLayer=window.dataLayer||[];`));
+
+  // 3. Invalid GA4 measurement ID produces no GA4 injection
+  const badGa4Html = injectRouteSeoIntoHtml(
+    template,
+    '/',
+    'https://ajkcodedoctor.example',
+    { ...baseSettings, ga4_measurement_id: 'G-BAD"><script>' },
+    [],
+    { cspNonce: nonce1 }
+  );
+  assert.equal(badGa4Html.ga4Injected, false);
+  assert.doesNotMatch(badGa4Html.html, /googletagmanager\.com/);
+
+  // 4. Private /workbench and 404 routes never inject GA4 even when configured
+  const workbenchHtml = injectRouteSeoIntoHtml(template, '/workbench', 'https://ajkcodedoctor.example', ga4Settings, [], {
+    cspNonce: nonce1,
+  });
+  assert.equal(workbenchHtml.ga4Injected, false);
+  assert.doesNotMatch(workbenchHtml.html, /googletagmanager\.com/);
+
+  const missingHtml = injectRouteSeoIntoHtml(template, '/does-not-exist-404', 'https://ajkcodedoctor.example', ga4Settings, [], {
+    cspNonce: nonce1,
+  });
+  assert.equal(missingHtml.ga4Injected, false);
+  assert.doesNotMatch(missingHtml.html, /googletagmanager\.com/);
+
+  // 5. Dev mode does NOT emit a nonce (so Vite's un-nonced inline HMR preamble keeps working)
+  const devGa4Csp = buildContentSecurityPolicyHeader({ isProd: false, ga4Enabled: true, cspNonce: nonce1 });
+  assert.doesNotMatch(devGa4Csp, /'nonce-/);
+  assert.match(devGa4Csp, /https:\/\/www\.googletagmanager\.com/);
 });

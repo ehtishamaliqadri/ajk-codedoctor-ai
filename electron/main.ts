@@ -5,7 +5,7 @@
  *
  * Security design:
  * - Zero listening TCP ports (uses Electron IPC only)
- * - Zero outbound network calls (blocks non-app:// requests)
+ * - Zero outbound telemetry (renderer blocks non-app:// requests; optional HTTPS SaaS sign-in via main-process IPC)
  * - contextIsolation: true, nodeIntegration: false, sandbox: true
  * - IPC sender origin check (app://codedoctor/) + permission lockdown
  * - Persists SQLite history in OS userData directory (%APPDATA%\AJK CodeDoctor AI)
@@ -299,7 +299,7 @@ function buildAppMenu(): Menu {
               title: 'About AJK CodeDoctor AI',
               message: 'AJK CodeDoctor AI v0.1.0',
               detail:
-                'Intelligent Code Analysis, Bug Detection & Deployment Readiness.\n\n© 2026 AJK CodeDoctor AI. All Rights Reserved.\nDeveloper By: Ehtisham Ali Qadri\n\nRuns 100% locally with zero outbound telemetry.',
+                'Intelligent Code Analysis, Bug Detection & Deployment Readiness.\n\n© 2026 AJK CodeDoctor AI. All Rights Reserved.\nDeveloper By: Ehtisham Ali Qadri\n\nScans run locally with zero outbound telemetry. Optional HTTPS account sync is user-initiated.',
             });
           },
         },

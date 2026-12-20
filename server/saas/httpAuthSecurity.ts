@@ -34,8 +34,8 @@ export function parseCookieHeader(rawCookieHeader: string | undefined): Record<s
 }
 
 export function isHttpsRequest(req: express.Request): boolean {
-  const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
-  return req.secure || forwardedProto === 'https';
+  if (req.secure) return true;
+  return String(req.protocol || '').trim().toLowerCase() === 'https';
 }
 
 function formatCookie(

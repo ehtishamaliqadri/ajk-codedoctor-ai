@@ -28,7 +28,12 @@ import {
 import { generateSeoAuditHtmlReport, runNativeLocalSeoAudit } from './server/seo/seoAuditEngine.ts';
 import { SeoAutomationService } from './server/seo/seoAutomationService.ts';
 import { SeoSqliteStore } from './server/seo/seoStore.ts';
-import { injectRouteSeoIntoHtml } from './server/seo/ssrHtml.ts';
+import {
+  buildContentSecurityPolicyHeader,
+  generateCspNonce,
+  injectRouteSeoIntoHtml,
+  isValidGa4MeasurementId,
+} from './server/seo/ssrHtml.ts';
 import { createApiV1Router } from './server/saas/apiV1Router.ts';
 import { BRANDING_SLOTS, decodeDataUrlBuffer, getFallbackSlotAsset, type BrandingSlotKey } from './server/saas/brandingService.ts';
 import { sha256Buffer } from './server/saas/cryptoUtils.ts';
@@ -70,19 +75,57 @@ const FIXTURE_CATALOG = [
   { id: 'empty-project', label: 'Empty Project Fixture', description: 'Minimal empty folder edge case without PHP source files.' },
 ];
 
-// In-memory rate limiter for API routes (120 req/min)
+// In-memory rate limiter for API routes (120 req/min) with bounded memory & periodic pruning
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 120;
+const RATE_LIMIT_MAX_KEYS = 10_000;
 const rateMap = new Map<string, number[]>();
+
+function pruneRateMap(now: number): void {
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  for (const [key, timestamps] of rateMap.entries()) {
+    const active = timestamps.filter((ts) => ts > cutoff);
+    if (active.length === 0) {
+      rateMap.delete(key);
+    } else if (active.length !== timestamps.length) {
+      rateMap.set(key, active);
+    }
+  }
+  if (rateMap.size > RATE_LIMIT_MAX_KEYS) {
+    const excess = rateMap.size - RATE_LIMIT_MAX_KEYS;
+    let removed = 0;
+    for (const key of rateMap.keys()) {
+      rateMap.delete(key);
+      removed++;
+      if (removed >= excess) break;
+    }
+  }
+}
+
+setInterval(() => pruneRateMap(Date.now()), RATE_LIMIT_WINDOW_MS).unref();
+
 function rateLimit(req: express.Request, res: express.Response, next: express.NextFunction): void {
-  const ip = req.ip || '127.0.0.1';
+  const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
   const now = Date.now();
-  const recent = (rateMap.get(ip) ?? []).filter((ts) => ts > now - 60_000);
-  if (recent.length >= 120) {
+  if (rateMap.size >= RATE_LIMIT_MAX_KEYS) {
+    pruneRateMap(now);
+  }
+  const recent = (rateMap.get(ip) ?? []).filter((ts) => ts > now - RATE_LIMIT_WINDOW_MS);
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
     res.status(429).json({ error: 'Rate limit exceeded. Please wait briefly before retrying.' });
     return;
   }
   recent.push(now);
   rateMap.set(ip, recent);
   next();
+}
+
+function resolveTrustProxySetting(raw: string | undefined): boolean | number | string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed.toLowerCase() === 'false' || trimmed === '0') return false;
+  if (trimmed.toLowerCase() === 'true') return 1;
+  if (/^\d+$/.test(trimmed)) return Math.max(0, Number.parseInt(trimmed, 10));
+  return trimmed;
 }
 
 function validateMode(raw: unknown): ScanMode {
@@ -95,18 +138,21 @@ function validateCategories(raw: unknown): string[] {
   return raw.map(String).filter((c) => ALLOWED_CATEGORIES.has(c));
 }
 
+const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.\-:\[\]]+$/;
+
 function resolveRequestOrigin(req: express.Request): string {
-  const rawHost = req.get('x-forwarded-host') || req.get('host') || `127.0.0.1:${PORT}`;
-  const safeHost = rawHost.split(',')[0].trim();
-  const rawProto = req.get('x-forwarded-proto') || req.protocol || 'http';
-  const safeProto = rawProto.split(',')[0].trim() === 'https' ? 'https' : 'http';
+  const trustProxyEnabled = req.app.get('trust proxy') !== false;
+  const rawHost = (trustProxyEnabled ? req.get('x-forwarded-host') : undefined) || req.get('host') || `127.0.0.1:${PORT}`;
+  const candidateHost = rawHost.split(',')[0].trim();
+  const safeHost = SAFE_HOST_HEADER_RE.test(candidateHost) ? candidateHost : `127.0.0.1:${PORT}`;
+  const safeProto = isHttpsRequest(req) ? 'https' : 'http';
   return `${safeProto}://${safeHost}`;
 }
 
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', true);
+  app.set('trust proxy', resolveTrustProxySetting(process.env.TRUST_PROXY));
 
   const store = new SqliteScanStore(DB_PATH);
   await store.ensureReady();
@@ -117,13 +163,13 @@ async function startServer() {
   const platformStore = new PlatformSqliteStore(PLATFORM_DB_PATH);
   await platformStore.ensureReady();
 
+  const isProd = process.env.NODE_ENV === 'production';
+  const cspHeader = buildContentSecurityPolicyHeader({ isProd });
+
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self'"
-    );
+    res.setHeader('Content-Security-Policy', cspHeader);
     if (isHttpsRequest(req)) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -1151,13 +1197,19 @@ async function startServer() {
           );
           return;
         }
+        const seoSettings = seoStore.getSettings();
+        const cspNonce = isValidGa4MeasurementId(seoSettings.ga4_measurement_id) ? generateCspNonce() : undefined;
         const rendered = injectRouteSeoIntoHtml(
           transformed,
           req.path,
           resolveRequestOrigin(req),
-          seoStore.getSettings(),
-          seoStore.listPageOverrides()
+          seoSettings,
+          seoStore.listPageOverrides(),
+          cspNonce ? { cspNonce } : undefined
         );
+        if (rendered.ga4Injected && cspNonce) {
+          res.setHeader('Content-Security-Policy', buildContentSecurityPolicyHeader({ isProd, ga4Enabled: true, cspNonce }));
+        }
         if (rendered.isPrivate || rendered.statusCode === 404) {
           res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         }
@@ -1210,13 +1262,19 @@ async function startServer() {
         );
         return;
       }
+      const seoSettings = seoStore.getSettings();
+      const cspNonce = isValidGa4MeasurementId(seoSettings.ga4_measurement_id) ? generateCspNonce() : undefined;
       const rendered = injectRouteSeoIntoHtml(
         htmlTemplate,
         req.path,
         resolveRequestOrigin(req),
-        seoStore.getSettings(),
-        seoStore.listPageOverrides()
+        seoSettings,
+        seoStore.listPageOverrides(),
+        cspNonce ? { cspNonce } : undefined
       );
+      if (rendered.ga4Injected && cspNonce) {
+        res.setHeader('Content-Security-Policy', buildContentSecurityPolicyHeader({ isProd, ga4Enabled: true, cspNonce }));
+      }
       if (rendered.isPrivate || rendered.statusCode === 404) {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       }

@@ -13,7 +13,7 @@
 #define UnpackedDir "..\release\win-unpacked"
 
 [Setup]
-AppId={{8F6A9D4B-41E2-4C6B-9E72-AJKCODEDOCTORAI}
+AppId={{F98B06E9-61DB-4244-A073-134AA91A1DB9}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}

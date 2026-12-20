@@ -8,7 +8,7 @@
  */
 
 import fs from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { parseAndValidatePublicUrl, type DnsLookupAllFn } from '../scanner/ssrfGuard.ts';
 
 export interface JsRendererCapability {
@@ -47,15 +47,22 @@ function detectChromiumExecutable(): string | null {
   for (const candidate of CHROME_CANDIDATES) {
     if (fs.existsSync(candidate)) return candidate;
   }
-  try {
-    const out = execSync('which chromium google-chrome chromium-browser 2>/dev/null || true', {
-      encoding: 'utf8',
-      timeout: 2000,
-    }).trim();
-    const first = out.split(/\r?\n/)[0]?.trim();
-    if (first && fs.existsSync(first)) return first;
-  } catch {
-    // Non-fatal detection fallback
+  const lookupCmd = process.platform === 'win32' ? 'where' : 'which';
+  const lookupNames = process.platform === 'win32'
+    ? ['chrome', 'chromium']
+    : ['chromium', 'google-chrome', 'chromium-browser'];
+  for (const name of lookupNames) {
+    try {
+      const out = execFileSync(lookupCmd, [name], {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      const first = out.split(/\r?\n/)[0]?.trim();
+      if (first && fs.existsSync(first)) return first;
+    } catch {
+      // Candidate not found on PATH; continue checking remaining candidates
+    }
   }
   return null;
 }
