@@ -8,6 +8,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import JSZip from 'jszip';
+import {
+  SLOT_EXTENSION_MAP,
+  getPlatformForSlot,
+  inspectZipEntriesForDesktopSlot,
+  isDesktopBinarySlot,
+} from '../../shared/releaseSlots.ts';
 import type { SqliteScanStore } from '../db/sqliteStore.ts';
 import {
   generateWebsiteScanCsvReport,
@@ -121,20 +128,6 @@ export function createApiV1Router(
   const sanitizeDownloadFileName = (fileName: string): string => {
     const base = path.basename(fileName).replace(/[^\w.\-() ]+/g, '_').trim();
     return base || 'installer.bin';
-  };
-
-  const SLOT_EXTENSION_MAP: Record<string, string[]> = {
-    windows_setup: ['.exe'],
-    windows_msi: ['.msi'],
-    windows_portable: ['.exe', '.zip'],
-    windows_zip: ['.zip'],
-    mac_dmg: ['.dmg'],
-    mac_pkg: ['.pkg'],
-    mac_zip: ['.zip'],
-    linux_appimage: ['.appimage'],
-    linux_deb: ['.deb'],
-    linux_rpm: ['.rpm'],
-    linux_tar: ['.tar.gz', '.tgz'],
   };
 
   const rawInstallerUpload = express.raw({ type: 'application/octet-stream', limit: '500mb' });
@@ -373,28 +366,16 @@ export function createApiV1Router(
       return;
     }
 
-    if (item.release.access_level === 'login' && !req.saasUser) {
-      store.logDownload(releaseId, artifact, null, req.ip || '', req.saasClientType || 'web', {
+    const slot = artifact === 'setup' ? 'windows_setup' : 'windows_portable';
+    const evalRes = store.evaluateReleaseDownloadAccess(item.release, slot, req.saasUser?.id ?? null);
+    if (!evalRes.allowed) {
+      store.logDownload(releaseId, artifact, req.saasUser?.id ?? null, req.ip || '', req.saasClientType || 'web', {
+        osPlatform: getPlatformForSlot(slot),
         status: 'failed',
-        errorMessage: 'Authentication required',
+        errorMessage: evalRes.error || 'Download access denied',
       });
-      res.status(401).json({ error: 'Sign in required to download this software release.' });
+      res.status(evalRes.statusCode).json({ error: evalRes.error || 'Download access denied.' });
       return;
-    }
-    if (item.release.access_level === 'subscription') {
-      if (!req.saasUser) {
-        res.status(401).json({ error: 'Sign in and active subscription required for this download.' });
-        return;
-      }
-      const ent = store.getUserEffectiveEntitlements(req.saasUser.id);
-      if (ent.plan.is_free) {
-        res.status(403).json({ error: 'An active paid subscription is required to download this release.' });
-        return;
-      }
-      if (item.release.min_plan_slug && ent.plan.slug !== item.release.min_plan_slug && ent.plan.slug === 'starter' && item.release.min_plan_slug === 'business') {
-        res.status(403).json({ error: `Minimum plan "${item.release.min_plan_slug}" required for this release.` });
-        return;
-      }
     }
 
     const safeName = sanitizeDownloadFileName(item.fileName);
@@ -412,7 +393,7 @@ export function createApiV1Router(
     }
 
     store.logDownload(item.release.id, artifact, req.saasUser?.id ?? null, req.ip || '', req.saasClientType || 'web', {
-      osPlatform: 'windows',
+      osPlatform: getPlatformForSlot(slot),
       status: 'success',
     });
     fs.createReadStream(item.filePath).pipe(res);
@@ -426,6 +407,10 @@ export function createApiV1Router(
     const releaseId = String(req.params.id || '');
     const slot = String(req.params.slot || '').trim().toLowerCase();
     if (!settings.downloads_enabled) {
+      store.logDownload(releaseId, slot, req.saasUser?.id ?? null, req.ip || '', req.saasClientType || 'web', {
+        status: 'failed',
+        errorMessage: 'Downloads disabled by admin',
+      });
       res.status(403).json({ error: 'Software downloads are disabled by the administrator.' });
       return;
     }
@@ -452,24 +437,15 @@ export function createApiV1Router(
       return;
     }
 
-    if (release.access_level === 'login' && !req.saasUser) {
-      res.status(401).json({ error: 'Sign in required to download this software release.' });
+    const evalRes = store.evaluateReleaseDownloadAccess(release, slot, req.saasUser?.id ?? null);
+    if (!evalRes.allowed) {
+      store.logDownload(releaseId, slot, req.saasUser?.id ?? null, req.ip || '', req.saasClientType || 'web', {
+        osPlatform: item.osPlatform || getPlatformForSlot(slot),
+        status: 'failed',
+        errorMessage: evalRes.error || 'Download access denied',
+      });
+      res.status(evalRes.statusCode).json({ error: evalRes.error || 'Download access denied.' });
       return;
-    }
-    if (release.access_level === 'subscription') {
-      if (!req.saasUser) {
-        res.status(401).json({ error: 'Sign in and active subscription required for this download.' });
-        return;
-      }
-      const ent = store.getUserEffectiveEntitlements(req.saasUser.id);
-      if (ent.plan.is_free) {
-        res.status(403).json({ error: 'An active paid subscription is required to download this release.' });
-        return;
-      }
-      if (release.min_plan_slug && ent.plan.slug !== release.min_plan_slug && ent.plan.slug === 'starter' && release.min_plan_slug === 'business') {
-        res.status(403).json({ error: `Minimum plan "${release.min_plan_slug}" required for this release.` });
-        return;
-      }
     }
 
     const safeName = sanitizeDownloadFileName(item.fileName);
@@ -851,6 +827,14 @@ export function createApiV1Router(
         recent_scans: userScans.slice(0, 6),
       },
     });
+  });
+
+  router.get('/account/downloads', requireAuth, (req, res) => {
+    try {
+      res.json(store.getUserDownloadsSummary(req.saasUser!.id));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to load downloads summary.' });
+    }
   });
 
   router.put('/account/profile', requireAuth, (req, res) => {
@@ -1537,6 +1521,20 @@ export function createApiV1Router(
     }
   });
 
+  router.put('/admin/users/:id/download-access', requireAdmin, (req, res) => {
+    try {
+      const override = String(req.body?.override || 'default') as 'default' | 'granted' | 'revoked';
+      if (!['default', 'granted', 'revoked'].includes(override)) {
+        res.status(400).json({ error: 'override must be "default", "granted", or "revoked".' });
+        return;
+      }
+      const user = store.setUserDownloadAccessOverride(String(req.params.id), override, req.saasUser!.id);
+      res.json({ user });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update user download access.' });
+    }
+  });
+
   // Admin Subscriptions, Durations, Packages, Features, Pricing & Coupons
   router.get('/admin/subscriptions', requireAdmin, (_req, res) => {
     res.json({ subscriptions: store.ext.listSubscriptionsAdmin() });
@@ -2036,7 +2034,7 @@ export function createApiV1Router(
     return { fileName, buf: contentB64 ? Buffer.from(contentB64, 'base64') : Buffer.alloc(0), mimeHeader };
   };
 
-  router.post('/admin/releases/:id/upload/:artifact', requireAdmin, rawInstallerUpload, (req, res) => {
+  router.post('/admin/releases/:id/upload/:artifact', requireAdmin, rawInstallerUpload, async (req, res) => {
     try {
       const artifact = req.params.artifact === 'portable' ? 'portable' : req.params.artifact === 'setup' ? 'setup' : null;
       if (!artifact) {
@@ -2066,6 +2064,20 @@ export function createApiV1Router(
         res.status(400).json({ error: 'Binary size exceeds 500 MB upload cap.' });
         return;
       }
+      if (ext === '.zip') {
+        let zip: JSZip;
+        try {
+          zip = await JSZip.loadAsync(buf);
+        } catch {
+          res.status(400).json({ error: 'Invalid or corrupted ZIP archive.' });
+          return;
+        }
+        const check = inspectZipEntriesForDesktopSlot(Object.keys(zip.files));
+        if (!check.valid) {
+          res.status(400).json({ error: check.reason || 'Desktop ZIP verification failed.' });
+          return;
+        }
+      }
       const safeFileName = sanitizeDownloadFileName(fileName);
       const storageName = `${String(req.params.id).replace(/[^a-zA-Z0-9_\-]/g, '_')}_${artifact}_${Date.now()}${ext}`;
       const targetPath = path.join(store.releasesDir, storageName);
@@ -2086,7 +2098,7 @@ export function createApiV1Router(
     }
   });
 
-  router.post('/admin/releases/:id/upload-os/:slot', requireAdmin, rawInstallerUpload, (req, res) => {
+  router.post('/admin/releases/:id/upload-os/:slot', requireAdmin, rawInstallerUpload, async (req, res) => {
     try {
       const slot = String(req.params.slot || '').trim().toLowerCase();
       const allowedExts = SLOT_EXTENSION_MAP[slot];
@@ -2116,6 +2128,20 @@ export function createApiV1Router(
       if (buf.byteLength > 500 * 1024 * 1024) {
         res.status(400).json({ error: 'Binary size exceeds 500 MB upload cap.' });
         return;
+      }
+      if (isDesktopBinarySlot(slot) && matchedExt === '.zip') {
+        let zip: JSZip;
+        try {
+          zip = await JSZip.loadAsync(buf);
+        } catch {
+          res.status(400).json({ error: 'Invalid or corrupted ZIP archive.' });
+          return;
+        }
+        const check = inspectZipEntriesForDesktopSlot(Object.keys(zip.files));
+        if (!check.valid) {
+          res.status(400).json({ error: check.reason || 'Desktop ZIP verification failed.' });
+          return;
+        }
       }
       const safeFileName = sanitizeDownloadFileName(fileName);
       const storageName = `${String(req.params.id).replace(/[^a-zA-Z0-9_\-]/g, '_')}_${slot}_${Date.now()}${matchedExt}`;

@@ -18,6 +18,7 @@ import {
   type BrandingSlotKey,
 } from './brandingService.ts';
 import { decryptSecret, encryptSecret, generateToken, hashToken, maskSecret } from './cryptoUtils.ts';
+import { getPlatformForSlot } from '../../shared/releaseSlots.ts';
 
 export interface DbAdapter {
   storageDir: string;
@@ -403,6 +404,12 @@ export function ensureAdditiveMigrations(db: DbAdapter): void {
   addColIfMissing('software_download_logs', 'os_platform', "TEXT NOT NULL DEFAULT 'windows'");
   addColIfMissing('software_download_logs', 'status', "TEXT NOT NULL DEFAULT 'success'");
   addColIfMissing('software_download_logs', 'error_message', "TEXT NOT NULL DEFAULT ''");
+
+  // Package purchase type & download access entitlements
+  addColIfMissing('plans', 'purchase_kind', "TEXT NOT NULL DEFAULT 'subscription'");
+  addColIfMissing('plans', 'allowed_platforms_json', 'TEXT NOT NULL DEFAULT \'["*"]\'');
+  addColIfMissing('plans', 'download_access_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  addColIfMissing('plans', 'max_release_version', "TEXT NOT NULL DEFAULT ''");
 
   // Run extended schema
   db.execRaw(EXTENDED_SCHEMA_SQL);
@@ -2731,7 +2738,7 @@ export class PlatformExtensions {
       if (fs.existsSync(full)) {
         const stat = fs.statSync(full);
         if (stat.isFile() && stat.size > 0) {
-          const osPlatform = cleanSlot.startsWith('linux') ? 'linux' : cleanSlot.startsWith('mac') ? 'macos' : 'windows';
+          const osPlatform = getPlatformForSlot(cleanSlot);
           return { filePath: full, fileName: entry.file_name, sha256: entry.sha256 || '', osPlatform, sizeBytes: stat.size };
         }
       }

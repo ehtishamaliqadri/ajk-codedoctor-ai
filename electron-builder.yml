@@ -34,6 +34,12 @@ extraResources:
       - "!.git/**"
       - "!.env"
       - "!vendor/**"
+  - from: build/README-Windows.txt
+    to: README-Windows.txt
+  - from: build/README-Linux.txt
+    to: README-Linux.txt
+  - from: build/README-macOS.txt
+    to: README-macOS.txt
 
 win:
   icon: build/icon.ico
@@ -43,6 +49,7 @@ win:
     - target: zip
       arch:
         - x64
+        - arm64
     - target: nsis
       arch:
         - x64
@@ -77,9 +84,15 @@ linux:
     - target: AppImage
       arch:
         - x64
+        - arm64
     - target: deb
       arch:
         - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
     - target: rpm
       arch:
         - x64

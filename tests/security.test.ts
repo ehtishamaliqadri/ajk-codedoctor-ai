@@ -672,6 +672,8 @@ test('Desktop release registration, multi-OS download headers, SHA-256/ZIP integ
 
     // 6. Upload real JSZip desktop archive payload for windows_zip
     const testZip = new JSZip();
+    testZip.file('AJK-CodeDoctor-AI-Windows-0.1.0-x64/AJK CodeDoctor AI.exe', 'MZ_SYNTHETIC_ELECTRON_BIN');
+    testZip.file('AJK-CodeDoctor-AI-Windows-0.1.0-x64/resources/app.asar', 'SYNTHETIC_ASAR_ARCHIVE');
     testZip.file('AJK-CodeDoctor-AI-Windows-0.1.0-x64/README.txt', 'Synthetic test archive for download endpoint verification.');
     const zipBuf = await testZip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     const zipSha = crypto.createHash('sha256').update(zipBuf).digest('hex');
@@ -765,10 +767,11 @@ test('Desktop release registration, multi-OS download headers, SHA-256/ZIP integ
     };
     assert.equal(listAfter.releases.find((r) => r.id === release.id)?.setup_available, false);
 
-    // 10. Ensure register-built-releases.ts excludes PHP CLI source ZIPs and matches explicit/legacy Windows desktop ZIPs
+    // 10. Ensure register-built-releases.ts excludes PHP CLI / source ZIPs and enforces desktop ZIP inspection
     const regScript = fs.readFileSync(path.join(process.cwd(), 'scripts', 'register-built-releases.ts'), 'utf8');
-    assert.match(regScript, /php\[-_\]\?cli\|source/);
-    assert.match(regScript, /\(-win\|windows\.\*\)\\\.zip\$/);
+    assert.match(regScript, /php\[-_\]\?cli\|developer\[-_\]\?source\|source/);
+    assert.match(regScript, /\(win\|windows\)\.\*\\\.zip\$/);
+    assert.match(regScript, /inspectZipEntriesForDesktopSlot/);
   } finally {
     await env.close();
   }

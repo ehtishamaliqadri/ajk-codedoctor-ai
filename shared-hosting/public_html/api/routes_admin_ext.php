@@ -25,7 +25,7 @@ if ($method === 'GET' && $path === '/api/v1/admin/analytics') {
         'active_subscriptions' => $cnt("SELECT COUNT(*) AS c FROM subscriptions WHERE status IN ('active','trialing')"),
         'total_scans' => $cnt('SELECT COUNT(*) AS c FROM scans'),
         'total_website_scans' => $cnt('SELECT COUNT(*) AS c FROM website_scan_jobs'),
-        'revenue_cents' => $sum("SELECT COALESCE(SUM(final_amount_cents), 0) AS s FROM payments WHERE status IN ('approved','paid')"),
+        'revenue_cents' => $sum("SELECT COALESCE(SUM(final_amount_cents), 0) AS s FROM payments WHERE status IN ('succeeded','approved','paid')"),
         'refunded_cents' => $sum('SELECT COALESCE(SUM(amount_cents), 0) AS s FROM refunds'),
         'expenses_cents' => $sum('SELECT COALESCE(SUM(amount_cents), 0) AS s FROM expenses'),
     ]);
@@ -33,8 +33,8 @@ if ($method === 'GET' && $path === '/api/v1/admin/analytics') {
 
 if ($method === 'GET' && $path === '/api/v1/admin/accounting') {
     ajk_require_admin();
-    $gross = (int) (ajk_query_one("SELECT COALESCE(SUM(final_amount_cents), 0) AS s FROM payments WHERE status IN ('approved','paid')")['s'] ?? 0);
-    $fees = (int) (ajk_query_one("SELECT COALESCE(SUM(fee_cents), 0) AS s FROM payments WHERE status IN ('approved','paid')")['s'] ?? 0);
+    $gross = (int) (ajk_query_one("SELECT COALESCE(SUM(final_amount_cents), 0) AS s FROM payments WHERE status IN ('succeeded','approved','paid')")['s'] ?? 0);
+    $fees = (int) (ajk_query_one("SELECT COALESCE(SUM(fee_cents), 0) AS s FROM payments WHERE status IN ('succeeded','approved','paid')")['s'] ?? 0);
     $refunds = (int) (ajk_query_one('SELECT COALESCE(SUM(amount_cents), 0) AS s FROM refunds')['s'] ?? 0);
     $expenses = (int) (ajk_query_one('SELECT COALESCE(SUM(amount_cents), 0) AS s FROM expenses')['s'] ?? 0);
     $commissions = (int) (ajk_query_one("SELECT COALESCE(SUM(commission_amount_cents), 0) AS s FROM affiliate_commissions WHERE status IN ('approved','paid')")['s'] ?? 0);
@@ -380,28 +380,17 @@ if ($method === 'POST' && preg_match('#^/api/v1/admin/payments/([a-zA-Z0-9_\-]+)
     ], $bodyStr, 10, 65536);
     $data = json_decode((string) $resp['body'], true) ?: [];
     $st = (string) ($data['data']['status'] ?? 'UNKNOWN');
-    if ($st === 'PAID') ajk_exec("UPDATE payments SET status = 'paid', reviewed_by = ?, reviewed_at = ? WHERE id = ?", [(string) $admin['id'], ajk_now(), $m[1]]);
-    ajk_json(['reconciled' => $st === 'PAID', 'binance_status' => $st]);
+    if ($st === 'PAID' && ($pay['status'] ?? '') !== 'succeeded') {
+        ajk_ext_confirm_payment_and_activate($m[1], (string) $admin['id'], (string) ($data['data']['transactionId'] ?? (string) $pay['merchant_trade_no']));
+    }
+    ajk_json(['reconciled' => $st === 'PAID', 'binance_status' => $st, 'payment' => ajk_query_one('SELECT * FROM payments WHERE id = ?', [$m[1]])]);
 }
 
 if ($method === 'POST' && preg_match('#^/api/v1/admin/payments/([a-zA-Z0-9_\-]+)/approve$#', $path, $m)) {
     $admin = ajk_require_admin();
-    $pay = ajk_query_one('SELECT * FROM payments WHERE id = ? LIMIT 1', [$m[1]]);
-    if (!$pay) ajk_json(['error' => 'Payment not found.'], 404);
-    $now = ajk_now();
-    $dur = ajk_query_one('SELECT months FROM billing_durations WHERE id = ? LIMIT 1', [(string) $pay['duration_id']]);
-    $months = max(1, (int) ($dur['months'] ?? 1));
-    $exp = gmdate('Y-m-d\TH:i:s.000\Z', strtotime("+{$months} months"));
-    $subId = ajk_id('sub');
-    ajk_exec("INSERT INTO subscriptions (id, user_id, plan_id, duration_id, status, started_at, expires_at, auto_renew, cancel_at_period_end, price_paid_cents, currency, notes, entitlements_snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?, 0, 0, ?, ?, 'Activated on payment approval', '{}', ?, ?)",
-        [$subId, (string) $pay['user_id'], (string) $pay['plan_id'], (string) $pay['duration_id'], $now, $exp, (int) $pay['final_amount_cents'], (string) $pay['currency'], $now, $now]);
-    ajk_exec("UPDATE payments SET status = 'approved', subscription_id = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?", [$subId, (string) $admin['id'], $now, $m[1]]);
-    $invNum = 'INV-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
-    ajk_exec('INSERT INTO invoices (id, invoice_number, user_id, payment_id, subscription_id, plan_name, duration_label, subtotal_cents, discount_cents, total_cents, currency, status, issued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [ajk_id('inv'), $invNum, (string) $pay['user_id'], $m[1], $subId, (string) $pay['plan_id'], "{$months} mo", (int) $pay['base_amount_cents'], (int) $pay['discount_amount_cents'], (int) $pay['final_amount_cents'], (string) $pay['currency'], 'paid', $now]);
-    ajk_audit_log((string) $admin['id'], 'approve_payment', 'payment', $m[1], ['subscription_id' => $subId]);
-    ajk_notify_user((string) $pay['user_id'], 'Payment Approved', 'Your subscription is now active.', 'billing');
-    ajk_json(['ok' => true, 'payment' => ajk_query_one('SELECT * FROM payments WHERE id = ?', [$m[1]]), 'subscription_id' => $subId]);
+    $b = ajk_json_body();
+    $pay = ajk_ext_confirm_payment_and_activate($m[1], (string) $admin['id'], substr(trim((string) ($b['external_ref'] ?? 'admin_manual_approval')), 0, 120));
+    ajk_json(['ok' => true, 'payment' => $pay, 'subscription_id' => $pay['subscription_id'] ?? null]);
 }
 
 if ($method === 'POST' && preg_match('#^/api/v1/admin/payments/([a-zA-Z0-9_\-]+)/reject$#', $path, $m)) {
@@ -424,10 +413,10 @@ if ($method === 'POST' && preg_match('#^/api/v1/admin/payments/([a-zA-Z0-9_\-]+)
         [$refId, $m[1], (string) $pay['user_id'], $amt, substr((string) ($b['reason'] ?? 'Admin refund'), 0, 300), (string) $admin['id'], $now]);
     ajk_exec("UPDATE payments SET status = 'refunded', refunded_cents = refunded_cents + ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?", [$amt, (string) $admin['id'], $now, $m[1]]);
     if (!empty($pay['subscription_id'])) {
-        ajk_exec("UPDATE subscriptions SET status = 'cancelled', cancelled_at = ?, updated_at = ? WHERE id = ?", [$now, $now, (string) $pay['subscription_id']]);
+        ajk_exec("UPDATE subscriptions SET status = 'refunded', auto_renew = 0, cancelled_at = ?, updated_at = ? WHERE id = ?", [$now, $now, (string) $pay['subscription_id']]);
     }
     ajk_audit_log((string) $admin['id'], 'refund_payment', 'payment', $m[1], ['amount_cents' => $amt]);
-    ajk_json(['ok' => true, 'refund_id' => $refId]);
+    ajk_json(['ok' => true, 'refund_id' => $refId, 'payment' => ajk_query_one('SELECT * FROM payments WHERE id = ?', [$m[1]])]);
 }
 
 // 5. Branding, Developer Profile, Website Content
@@ -625,14 +614,14 @@ if ($method === 'POST' && $path === '/api/v1/admin/durations') {
     $admin = ajk_require_admin();
     $b = ajk_json_body();
     $slug = strtolower(preg_replace('/[^a-z0-9_\-]/i', '-', trim((string) ($b['slug'] ?? ''))));
-    $months = max(1, (int) ($b['months'] ?? 1));
+    $months = max(0, min(240, (int) ($b['months'] ?? 1)));
     if ($slug === '') ajk_json(['error' => 'slug is required.'], 400);
     $id = !empty($b['id']) ? (string) $b['id'] : ajk_id('dur');
     $now = ajk_now();
     ajk_exec(
         'INSERT INTO billing_durations (id, slug, label, months, sort_order, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE label = VALUES(label), months = VALUES(months), sort_order = VALUES(sort_order), is_active = VALUES(is_active), updated_at = VALUES(updated_at)',
-        [$id, $slug, substr((string) ($b['label'] ?? "{$months} Month(s)"), 0, 80), $months, (int) ($b['sort_order'] ?? 1), isset($b['is_active']) ? (!empty($b['is_active']) ? 1 : 0) : 1, $now, $now]
+        [$id, $slug, substr((string) ($b['label'] ?? ($months === 0 ? 'Lifetime (One-Time)' : "{$months} Month(s)")), 0, 80), $months, (int) ($b['sort_order'] ?? 1), isset($b['is_active']) ? (!empty($b['is_active']) ? 1 : 0) : 1, $now, $now]
     );
     ajk_audit_log((string) $admin['id'], 'upsert_duration', 'billing_duration', $slug, ['months' => $months]);
     ajk_json(['duration' => ajk_query_one('SELECT * FROM billing_durations WHERE slug = ? LIMIT 1', [$slug])], 201);
@@ -678,11 +667,21 @@ if ($method === 'POST' && $path === '/api/v1/admin/packages') {
     $existing = $id !== '' ? ajk_query_one('SELECT * FROM plans WHERE id = ? LIMIT 1', [$id]) : ajk_query_one('SELECT * FROM plans WHERE slug = ? LIMIT 1', [$slug]);
     $isRec = !empty($b['is_recommended_default']) ? 1 : 0;
     if ($isRec === 1) ajk_exec('UPDATE plans SET is_recommended_default = 0');
+    $purchaseKind = (($b['purchase_kind'] ?? ($existing['purchase_kind'] ?? 'subscription')) === 'one_time') ? 'one_time' : 'subscription';
+    $allowedPlatformsArr = isset($b['allowed_platforms']) && is_array($b['allowed_platforms']) && count($b['allowed_platforms']) > 0
+        ? array_values(array_map('strval', $b['allowed_platforms']))
+        : ($existing ? (json_decode((string) ($existing['allowed_platforms_json'] ?? '["*"]'), true) ?: ['*']) : ['*']);
+    $allowedPlatformsJson = json_encode($allowedPlatformsArr);
+    $dlAccess = isset($b['download_access_enabled'])
+        ? (!empty($b['download_access_enabled']) ? 1 : 0)
+        : ($existing && array_key_exists('download_access_enabled', $existing) ? (!empty($existing['download_access_enabled']) ? 1 : 0) : 1);
+    $maxRelVer = substr(trim((string) ($b['max_release_version'] ?? ($existing['max_release_version'] ?? ''))), 0, 40);
+
     $now = ajk_now();
     if ($existing) {
         $targetId = (string) $existing['id'];
         ajk_exec(
-            'UPDATE plans SET slug = ?, name = ?, tagline = ?, description = ?, badge_label = ?, is_recommended_default = ?, is_free = ?, sort_order = ?, is_active = ?, is_archived = ?, updated_at = ? WHERE id = ?',
+            'UPDATE plans SET slug = ?, name = ?, tagline = ?, description = ?, badge_label = ?, is_recommended_default = ?, is_free = ?, purchase_kind = ?, allowed_platforms_json = ?, download_access_enabled = ?, max_release_version = ?, sort_order = ?, is_active = ?, is_archived = ?, updated_at = ? WHERE id = ?',
             [
                 $slug,
                 substr($name, 0, 120),
@@ -691,6 +690,10 @@ if ($method === 'POST' && $path === '/api/v1/admin/packages') {
                 substr((string) ($b['badge_label'] ?? $existing['badge_label']), 0, 60),
                 $isRec,
                 isset($b['is_free']) ? (!empty($b['is_free']) ? 1 : 0) : (int) $existing['is_free'],
+                $purchaseKind,
+                $allowedPlatformsJson,
+                $dlAccess,
+                $maxRelVer,
                 isset($b['sort_order']) ? (int) $b['sort_order'] : (int) $existing['sort_order'],
                 isset($b['is_active']) ? (!empty($b['is_active']) ? 1 : 0) : (int) $existing['is_active'],
                 isset($b['is_archived']) ? (!empty($b['is_archived']) ? 1 : 0) : (int) $existing['is_archived'],
@@ -701,8 +704,8 @@ if ($method === 'POST' && $path === '/api/v1/admin/packages') {
     } else {
         $targetId = $id !== '' ? $id : ajk_id('pln');
         ajk_exec(
-            'INSERT INTO plans (id, slug, name, tagline, description, badge_label, is_recommended_default, is_free, sort_order, is_active, is_archived, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO plans (id, slug, name, tagline, description, badge_label, is_recommended_default, is_free, purchase_kind, allowed_platforms_json, download_access_enabled, max_release_version, sort_order, is_active, is_archived, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [
                 $targetId,
                 $slug,
@@ -712,6 +715,10 @@ if ($method === 'POST' && $path === '/api/v1/admin/packages') {
                 substr((string) ($b['badge_label'] ?? ''), 0, 60),
                 $isRec,
                 !empty($b['is_free']) ? 1 : 0,
+                $purchaseKind,
+                $allowedPlatformsJson,
+                $dlAccess,
+                $maxRelVer,
                 (int) ($b['sort_order'] ?? 10),
                 isset($b['is_active']) ? (!empty($b['is_active']) ? 1 : 0) : 1,
                 !empty($b['is_archived']) ? 1 : 0,
@@ -722,6 +729,12 @@ if ($method === 'POST' && $path === '/api/v1/admin/packages') {
     }
     ajk_audit_log((string) $admin['id'], 'upsert_package', 'plan', $targetId, ['slug' => $slug]);
     $saved = ajk_query_one('SELECT * FROM plans WHERE id = ? LIMIT 1', [$targetId]);
+    if ($saved) {
+        $saved['purchase_kind'] = (($saved['purchase_kind'] ?? 'subscription') === 'one_time') ? 'one_time' : 'subscription';
+        $saved['allowed_platforms'] = json_decode((string) ($saved['allowed_platforms_json'] ?? '["*"]'), true) ?: ['*'];
+        $saved['download_access_enabled'] = !empty($saved['download_access_enabled']);
+        $saved['max_release_version'] = (string) ($saved['max_release_version'] ?? '');
+    }
     ajk_json(['plan' => $saved], $existing ? 200 : 201);
 }
 
@@ -740,8 +753,17 @@ if ($method === 'PUT' && preg_match('#^/api/v1/admin/packages/([a-zA-Z0-9_\-]+)/
         if ($isRec === 1) ajk_exec('UPDATE plans SET is_recommended_default = 0 WHERE id <> ?', [$planId]);
         $newSlug = isset($meta['slug']) ? trim((string) preg_replace('/[^a-z0-9\-_]+/', '-', strtolower(trim((string) $meta['slug']))), '-') : (string) $existing['slug'];
         if ($newSlug === '') $newSlug = (string) $existing['slug'];
+        $purchaseKind = (($meta['purchase_kind'] ?? ($existing['purchase_kind'] ?? 'subscription')) === 'one_time') ? 'one_time' : 'subscription';
+        $allowedPlatArr = isset($meta['allowed_platforms']) && is_array($meta['allowed_platforms']) && count($meta['allowed_platforms']) > 0
+            ? array_values(array_map('strval', $meta['allowed_platforms']))
+            : (json_decode((string) ($existing['allowed_platforms_json'] ?? '["*"]'), true) ?: ['*']);
+        $dlAccess = isset($meta['download_access_enabled'])
+            ? (!empty($meta['download_access_enabled']) ? 1 : 0)
+            : (array_key_exists('download_access_enabled', $existing) ? (!empty($existing['download_access_enabled']) ? 1 : 0) : 1);
+        $maxRelVer = substr(trim((string) ($meta['max_release_version'] ?? ($existing['max_release_version'] ?? ''))), 0, 40);
+
         ajk_exec(
-            'UPDATE plans SET slug = ?, name = ?, tagline = ?, description = ?, badge_label = ?, is_recommended_default = ?, is_free = ?, sort_order = ?, is_active = ?, is_archived = ?, updated_at = ? WHERE id = ?',
+            'UPDATE plans SET slug = ?, name = ?, tagline = ?, description = ?, badge_label = ?, is_recommended_default = ?, is_free = ?, purchase_kind = ?, allowed_platforms_json = ?, download_access_enabled = ?, max_release_version = ?, sort_order = ?, is_active = ?, is_archived = ?, updated_at = ? WHERE id = ?',
             [
                 $newSlug,
                 substr(trim((string) ($meta['name'] ?? $existing['name'])), 0, 120),
@@ -750,6 +772,10 @@ if ($method === 'PUT' && preg_match('#^/api/v1/admin/packages/([a-zA-Z0-9_\-]+)/
                 substr((string) ($meta['badge_label'] ?? $existing['badge_label']), 0, 60),
                 $isRec,
                 isset($meta['is_free']) ? (!empty($meta['is_free']) ? 1 : 0) : (int) $existing['is_free'],
+                $purchaseKind,
+                json_encode($allowedPlatArr),
+                $dlAccess,
+                $maxRelVer,
                 isset($meta['sort_order']) ? (int) $meta['sort_order'] : (int) $existing['sort_order'],
                 isset($meta['is_active']) ? (!empty($meta['is_active']) ? 1 : 0) : (int) $existing['is_active'],
                 isset($meta['is_archived']) ? (!empty($meta['is_archived']) ? 1 : 0) : (int) $existing['is_archived'],
@@ -805,6 +831,10 @@ if ($method === 'PUT' && preg_match('#^/api/v1/admin/packages/([a-zA-Z0-9_\-]+)/
     ]);
     $plan = ajk_query_one('SELECT * FROM plans WHERE id = ? LIMIT 1', [$planId]);
     if ($plan) {
+        $plan['purchase_kind'] = (($plan['purchase_kind'] ?? 'subscription') === 'one_time') ? 'one_time' : 'subscription';
+        $plan['allowed_platforms'] = json_decode((string) ($plan['allowed_platforms_json'] ?? '["*"]'), true) ?: ['*'];
+        $plan['download_access_enabled'] = !empty($plan['download_access_enabled']);
+        $plan['max_release_version'] = (string) ($plan['max_release_version'] ?? '');
         $plan['features'] = ajk_query_all('SELECT * FROM plan_features WHERE plan_id = ? ORDER BY sort_order ASC', [$planId]);
         $plan['pricing'] = ajk_query_all('SELECT * FROM plan_duration_pricing WHERE plan_id = ?', [$planId]);
     }
@@ -818,8 +848,25 @@ if ($method === 'POST' && preg_match('#^/api/v1/admin/packages/([a-zA-Z0-9_\-]+)
     $newId = ajk_id('pln');
     $newSlug = (string) $orig['slug'] . '-copy-' . substr(bin2hex(random_bytes(2)), 0, 4);
     $now = ajk_now();
-    ajk_exec('INSERT INTO plans (id, slug, name, tagline, description, badge_label, is_recommended_default, is_free, sort_order, is_active, is_archived, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, ?, ?)',
-        [$newId, $newSlug, (string) $orig['name'] . ' (Copy)', (string) $orig['tagline'], (string) $orig['description'], (string) $orig['badge_label'], (int) $orig['is_free'], ((int) $orig['sort_order']) + 1, $now, $now]);
+    ajk_exec(
+        'INSERT INTO plans (id, slug, name, tagline, description, badge_label, is_recommended_default, is_free, purchase_kind, allowed_platforms_json, download_access_enabled, max_release_version, sort_order, is_active, is_archived, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)',
+        [
+            $newId,
+            $newSlug,
+            (string) $orig['name'] . ' (Copy)',
+            (string) $orig['tagline'],
+            (string) $orig['description'],
+            (string) $orig['badge_label'],
+            (int) $orig['is_free'],
+            (string) ($orig['purchase_kind'] ?? 'subscription'),
+            (string) ($orig['allowed_platforms_json'] ?? '["*"]'),
+            array_key_exists('download_access_enabled', $orig) ? (!empty($orig['download_access_enabled']) ? 1 : 0) : 1,
+            (string) ($orig['max_release_version'] ?? ''),
+            ((int) $orig['sort_order']) + 1,
+            $now,
+            $now,
+        ]
+    );
     foreach (ajk_query_all('SELECT * FROM plan_features WHERE plan_id = ?', [$m[1]]) as $f) {
         ajk_exec('INSERT INTO plan_features (id, plan_id, feature_key, feature_label, category, value_type, value_text, unit, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [ajk_id('pf'), $newId, (string) $f['feature_key'], (string) $f['feature_label'], (string) $f['category'], (string) $f['value_type'], (string) $f['value_text'], (string) $f['unit'], (int) $f['sort_order']]);
@@ -1170,9 +1217,17 @@ if ($method === 'POST' && preg_match('#^/api/v1/admin/releases/([a-zA-Z0-9_\-]+)
         @unlink($targetPath);
         ajk_json(['error' => 'Uploaded binary size is invalid.'], 400);
     }
+    if (ajk_is_desktop_binary_slot($slot) && $matchedExt === '.zip') {
+        $zipErr = ajk_validate_desktop_zip_file($targetPath);
+        if ($zipErr !== null) {
+            @unlink($targetPath);
+            ajk_json(['error' => $zipErr], 400);
+        }
+    }
     $sha = hash_file('sha256', $targetPath) ?: '';
     $artifacts = json_decode((string) ($rel['artifacts_json'] ?? '{}'), true);
     if (!is_array($artifacts)) $artifacts = [];
+    $now = ajk_now();
     $artifacts[$slot] = [
         'slot' => $slot,
         'file_name' => $safeFileName,
@@ -1180,9 +1235,21 @@ if ($method === 'POST' && preg_match('#^/api/v1/admin/releases/([a-zA-Z0-9_\-]+)
         'sha256' => $sha,
         'size_bytes' => $size,
         'enabled' => true,
-        'uploaded_at' => ajk_now(),
+        'uploaded_at' => $now,
     ];
-    ajk_exec('UPDATE software_releases SET artifacts_json = ?, updated_at = ? WHERE id = ?', [json_encode($artifacts), ajk_now(), $m[1]]);
+    if ($slot === 'windows_setup') {
+        ajk_exec(
+            'UPDATE software_releases SET artifacts_json = ?, setup_file_name = ?, setup_storage_name = ?, setup_sha256 = ?, setup_size_bytes = ?, updated_at = ? WHERE id = ?',
+            [json_encode($artifacts), $safeFileName, $storageName, $sha, $size, $now, $m[1]]
+        );
+    } elseif ($slot === 'windows_portable') {
+        ajk_exec(
+            'UPDATE software_releases SET artifacts_json = ?, portable_file_name = ?, portable_storage_name = ?, portable_sha256 = ?, portable_size_bytes = ?, updated_at = ? WHERE id = ?',
+            [json_encode($artifacts), $safeFileName, $storageName, $sha, $size, $now, $m[1]]
+        );
+    } else {
+        ajk_exec('UPDATE software_releases SET artifacts_json = ?, updated_at = ? WHERE id = ?', [json_encode($artifacts), $now, $m[1]]);
+    }
     ajk_audit_log((string) $admin['id'], 'upload_release_os_artifact', 'software_release', $m[1], ['slot' => $slot, 'size' => $size, 'sha256' => $sha]);
     $updated = ajk_query_one('SELECT * FROM software_releases WHERE id = ?', [$m[1]]);
     $formatted = $updated ? ajk_format_release_row($updated) : null;
@@ -1249,6 +1316,13 @@ if ($method === 'POST' && preg_match('#^/api/v1/admin/releases/([a-zA-Z0-9_\-]+)
         @unlink($targetPath);
         ajk_json(['error' => 'Uploaded binary size is invalid.'], 400);
     }
+    if ($ext === '.zip') {
+        $zipErr = ajk_validate_desktop_zip_file($targetPath);
+        if ($zipErr !== null) {
+            @unlink($targetPath);
+            ajk_json(['error' => $zipErr], 400);
+        }
+    }
     $sha = hash_file('sha256', $targetPath) ?: '';
     if ($m[2] === 'portable') {
         ajk_exec('UPDATE software_releases SET portable_file_name = ?, portable_storage_name = ?, portable_sha256 = ?, portable_size_bytes = ?, updated_at = ? WHERE id = ?', [$safeFileName, $storageName, $sha, $size, ajk_now(), $m[1]]);
@@ -1288,19 +1362,42 @@ if ($method === 'POST' && preg_match('#^/api/v1/admin/users/([a-zA-Z0-9_\-]+)/su
     $b = ajk_json_body();
     $planId = trim((string) ($b['plan_id'] ?? ''));
     $durId = trim((string) ($b['duration_id'] ?? ''));
-    $plan = ajk_query_one('SELECT id FROM plans WHERE id = ? LIMIT 1', [$planId]);
+    $plan = ajk_query_one('SELECT id, is_free, purchase_kind FROM plans WHERE id = ? LIMIT 1', [$planId]);
     if (!$plan) ajk_json(['error' => 'Plan not found.'], 404);
-    $dur = $durId !== '' ? ajk_query_one('SELECT id, months FROM billing_durations WHERE id = ? LIMIT 1', [$durId]) : ajk_query_one('SELECT id, months FROM billing_durations ORDER BY sort_order ASC LIMIT 1');
+    $dur = $durId !== '' ? ajk_query_one('SELECT id, months FROM billing_durations WHERE id = ? LIMIT 1', [$durId]) : ajk_query_one('SELECT id, months FROM billing_durations ORDER BY sort_order ASC, months ASC LIMIT 1');
     if (!$dur) ajk_json(['error' => 'Duration not found.'], 404);
     $now = ajk_now();
-    $months = max(1, (int) ($dur['months'] ?? 1));
-    $exp = gmdate('Y-m-d\TH:i:s.000\Z', strtotime("+{$months} months"));
+    $months = max(0, (int) ($dur['months'] ?? 0));
+    $isLifetime = !empty($plan['is_free']) || (($plan['purchase_kind'] ?? 'subscription') === 'one_time') || $months <= 0;
+    $exp = $isLifetime ? null : gmdate('Y-m-d\TH:i:s.000\Z', strtotime("+{$months} months"));
     $subId = ajk_id('sub');
-    ajk_exec("UPDATE subscriptions SET status = 'replaced', updated_at = ? WHERE user_id = ? AND status IN ('active','trialing')", [$now, $m[1]]);
+    ajk_exec("UPDATE subscriptions SET status = 'replaced', updated_at = ? WHERE user_id = ? AND status IN ('active','trialing','trial')", [$now, $m[1]]);
     ajk_exec(
         'INSERT INTO subscriptions (id, user_id, plan_id, duration_id, status, started_at, expires_at, auto_renew, cancel_at_period_end, price_paid_cents, currency, notes, entitlements_snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)',
-        [$subId, $m[1], $planId, (string) $dur['id'], (string) ($b['status'] ?? 'active'), $now, $exp, 'USD', 'Assigned by administrator', '{}', $now, $now]
+        [$subId, $m[1], $planId, (string) $dur['id'], (string) ($b['status'] ?? 'active'), $now, $exp, 'USD', (string) ($b['notes'] ?? 'Assigned by administrator'), '{}', $now, $now]
     );
     ajk_audit_log((string) $admin['id'], 'assign_subscription', 'user', $m[1], ['plan_id' => $planId, 'subscription_id' => $subId]);
     ajk_json(['subscription' => ajk_query_one('SELECT * FROM subscriptions WHERE id = ?', [$subId])], 201);
+}
+
+if ($method === 'PUT' && preg_match('#^/api/v1/admin/users/([a-zA-Z0-9_\-]+)/download-access$#', $path, $m)) {
+    $admin = ajk_require_admin();
+    $target = ajk_query_one('SELECT * FROM users WHERE id = ? LIMIT 1', [$m[1]]);
+    if (!$target) ajk_json(['error' => 'User not found.'], 404);
+    $b = ajk_json_body();
+    $override = (string) ($b['override'] ?? 'default');
+    if (!in_array($override, ['default', 'granted', 'revoked'], true)) {
+        ajk_json(['error' => 'override must be "default", "granted", or "revoked".'], 400);
+    }
+    $ov = json_decode((string) ($target['quota_overrides_json'] ?? '{}'), true);
+    if (!is_array($ov)) $ov = [];
+    if ($override === 'default') unset($ov['download_access_override']);
+    else $ov['download_access_override'] = $override;
+    ajk_exec('UPDATE users SET quota_overrides_json = ?, updated_at = ? WHERE id = ?', [json_encode($ov), ajk_now(), $m[1]]);
+    ajk_audit_log((string) $admin['id'], 'set_user_download_access', 'user', $m[1], ['download_access_override' => $override]);
+    $uRow = ajk_query_one('SELECT id, email, full_name, role, status, email_verified, admin_mfa_enabled, quota_overrides_json, last_login_at, last_login_ip, created_at, updated_at FROM users WHERE id = ? LIMIT 1', [$m[1]]);
+    if ($uRow) {
+        $uRow['download_access_override'] = $override;
+    }
+    ajk_json(['user' => $uRow]);
 }

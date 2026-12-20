@@ -19,7 +19,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist dist-electron release server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/engine.test.ts tests/saas.test.ts tests/seo.test.ts tests/expansion.test.ts tests/repair.test.ts tests/seoIntel.test.ts tests/production.test.ts tests/expandedModules.test.ts tests/security.test.ts tests/entitlementsBoundary.test.ts tests/domainIntelAndQueue.test.ts tests/phpParityAndSchema.test.ts"
+    "test": "tsx --test tests/engine.test.ts tests/saas.test.ts tests/seo.test.ts tests/expansion.test.ts tests/repair.test.ts tests/seoIntel.test.ts tests/production.test.ts tests/expandedModules.test.ts tests/security.test.ts tests/entitlementsBoundary.test.ts tests/domainIntelAndQueue.test.ts tests/phpParityAndSchema.test.ts tests/distributionAndCommerce.test.ts"
   },
   "dependencies": {
     "express": "^4.21.2",

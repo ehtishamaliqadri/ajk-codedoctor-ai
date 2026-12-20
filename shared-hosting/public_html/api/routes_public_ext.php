@@ -328,22 +328,22 @@ if (in_array($method, ['GET', 'HEAD'], true) && $path === '/api/download-release
     ajk_release_download_rate_check();
     $sys = ajk_system_settings();
     if (empty($sys['downloads_enabled'])) ajk_json(['error' => 'Downloads are currently disabled by the administrator.'], 403);
-    $rel = ajk_query_one('SELECT * FROM software_releases WHERE published = 1 AND archived = 0 ORDER BY is_latest DESC, created_at DESC LIMIT 1');
-    if (!$rel || empty($rel['setup_storage_name'])) ajk_json(['error' => 'No downloadable release artifact uploaded yet.'], 404);
+    $archiveName = 'AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip';
+    $fullPath = AJK_STORAGE_DIR . '/downloads/' . $archiveName;
+    if (!is_file($fullPath) || (int) @filesize($fullPath) <= 0) {
+        ajk_json(['error' => 'PHP CLI source archive file not found on server storage.'], 404);
+    }
     $u = ajk_current_user();
-    ajk_enforce_release_access($rel, $u, 'setup');
-    $safeStorage = basename((string) $rel['setup_storage_name']);
-    $fullPath = AJK_STORAGE_DIR . '/releases/' . $safeStorage;
-    if (!is_file($fullPath) || (int) @filesize($fullPath) <= 0) ajk_json(['error' => 'Release artifact file not found on server storage.'], 404);
-    $safeName = ajk_sanitize_download_name((string) ($rel['setup_file_name'] ?: $safeStorage));
+    $rel = ajk_query_one('SELECT id FROM software_releases WHERE published = 1 AND archived = 0 ORDER BY is_latest DESC, created_at DESC LIMIT 1');
     $size = (int) filesize($fullPath);
-    $sha = (string) ($rel['setup_sha256'] ?: (hash_file('sha256', $fullPath) ?: ''));
-    header('Content-Type: ' . ajk_installer_mime_type($safeName));
+    $sha = hash_file('sha256', $fullPath) ?: '';
+    header('Content-Type: application/zip');
     header('Content-Length: ' . $size);
-    header('Content-Disposition: attachment; filename="' . $safeName . '"');
+    header('Content-Disposition: attachment; filename="' . $archiveName . '"');
     header('X-Content-Type-Options: nosniff');
     header('Cache-Control: private, no-store');
     header('Accept-Ranges: bytes');
+    header('X-Artifact-Kind: php-cli-source');
     header('X-Artifact-SHA256: ' . $sha);
     if ($method === 'HEAD') {
         http_response_code(200);
@@ -351,7 +351,75 @@ if (in_array($method, ['GET', 'HEAD'], true) && $path === '/api/download-release
     }
     ajk_exec(
         'INSERT INTO software_download_logs (id, release_id, artifact_type, user_id, ip_address, client_type, os_platform, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [ajk_id('dlog'), (string) $rel['id'], 'setup', $u ? (string) $u['id'] : null, substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64), 'web', (string) ($rel['os_platform'] ?? 'windows'), 'success', '', ajk_now()]
+        [ajk_id('dlog'), $rel ? (string) $rel['id'] : 'php_cli_source_v0_1_0', 'php_cli_source', $u ? (string) $u['id'] : null, substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64), 'web', 'cross-platform', 'success', '', ajk_now()]
+    );
+    readfile($fullPath);
+    exit;
+}
+
+if (in_array($method, ['GET', 'HEAD'], true) && $path === '/api/download/php-cli') {
+    ajk_release_download_rate_check();
+    $sys = ajk_system_settings();
+    if (empty($sys['downloads_enabled'])) ajk_json(['error' => 'Downloads are currently disabled by the administrator.'], 403);
+    $archiveName = 'AJK-CodeDoctor-AI-PHP-CLI-0.1.0.zip';
+    $fullPath = AJK_STORAGE_DIR . '/downloads/' . $archiveName;
+    if (!is_file($fullPath) || (int) @filesize($fullPath) <= 0) {
+        $fallback = AJK_STORAGE_DIR . '/downloads/AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip';
+        if (is_file($fallback) && (int) @filesize($fallback) > 0) $fullPath = $fallback;
+        else ajk_json(['error' => 'PHP CLI package archive not found on server storage.'], 404);
+    }
+    $u = ajk_current_user();
+    $rel = ajk_query_one('SELECT id FROM software_releases WHERE published = 1 AND archived = 0 ORDER BY is_latest DESC, created_at DESC LIMIT 1');
+    $size = (int) filesize($fullPath);
+    $sha = hash_file('sha256', $fullPath) ?: '';
+    header('Content-Type: application/zip');
+    header('Content-Length: ' . $size);
+    header('Content-Disposition: attachment; filename="' . $archiveName . '"');
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, no-store');
+    header('Accept-Ranges: bytes');
+    header('X-Artifact-Kind: php-cli');
+    header('X-Artifact-SHA256: ' . $sha);
+    if ($method === 'HEAD') {
+        http_response_code(200);
+        exit;
+    }
+    ajk_exec(
+        'INSERT INTO software_download_logs (id, release_id, artifact_type, user_id, ip_address, client_type, os_platform, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [ajk_id('dlog'), $rel ? (string) $rel['id'] : 'php_cli_v0_1_0', 'php_cli', $u ? (string) $u['id'] : null, substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64), 'web', 'php_cli', 'success', '', ajk_now()]
+    );
+    readfile($fullPath);
+    exit;
+}
+
+if (in_array($method, ['GET', 'HEAD'], true) && $path === '/api/download/source-code') {
+    ajk_release_download_rate_check();
+    $sys = ajk_system_settings();
+    if (empty($sys['downloads_enabled'])) ajk_json(['error' => 'Downloads are currently disabled by the administrator.'], 403);
+    $archiveName = 'AJK-CodeDoctor-AI-Developer-Source-0.1.0.zip';
+    $fullPath = AJK_STORAGE_DIR . '/downloads/' . $archiveName;
+    if (!is_file($fullPath) || (int) @filesize($fullPath) <= 0) {
+        ajk_json(['error' => 'Developer source archive not found on server storage.'], 404);
+    }
+    $u = ajk_current_user();
+    $rel = ajk_query_one('SELECT id FROM software_releases WHERE published = 1 AND archived = 0 ORDER BY is_latest DESC, created_at DESC LIMIT 1');
+    $size = (int) filesize($fullPath);
+    $sha = hash_file('sha256', $fullPath) ?: '';
+    header('Content-Type: application/zip');
+    header('Content-Length: ' . $size);
+    header('Content-Disposition: attachment; filename="' . $archiveName . '"');
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, no-store');
+    header('Accept-Ranges: bytes');
+    header('X-Artifact-Kind: developer-source');
+    header('X-Artifact-SHA256: ' . $sha);
+    if ($method === 'HEAD') {
+        http_response_code(200);
+        exit;
+    }
+    ajk_exec(
+        'INSERT INTO software_download_logs (id, release_id, artifact_type, user_id, ip_address, client_type, os_platform, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [ajk_id('dlog'), $rel ? (string) $rel['id'] : 'developer_source_v0_1_0', 'developer_source', $u ? (string) $u['id'] : null, substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64), 'web', 'source_code', 'success', '', ajk_now()]
     );
     readfile($fullPath);
     exit;
@@ -385,11 +453,11 @@ if (in_array($method, ['GET', 'HEAD'], true) && preg_match('#^/api/v1/releases/(
     if (!is_file($fullPath) || (int) @filesize($fullPath) <= 0) ajk_json(['error' => 'Requested desktop installer file is missing on server storage.'], 404);
 
     $u = ajk_current_user();
-    ajk_enforce_release_access($rel, $u, $slot);
+    ajk_enforce_release_access($rel, $u, $slot, $slot);
     $safeName = ajk_sanitize_download_name($origName ?: basename($storageName));
     $size = (int) filesize($fullPath);
     if ($sha === '') $sha = hash_file('sha256', $fullPath) ?: '';
-    $osPlatform = str_starts_with($slot, 'mac_') ? 'macos' : (str_starts_with($slot, 'linux_') ? 'linux' : 'windows');
+    $osPlatform = ajk_release_slot_platform($slot);
 
     header('Content-Type: ' . ajk_installer_mime_type($safeName));
     header('Content-Length: ' . $size);
@@ -426,7 +494,8 @@ if (in_array($method, ['GET', 'HEAD'], true) && preg_match('#^/api/v1/releases/(
     if (!is_file($fullPath) || (int) @filesize($fullPath) <= 0) ajk_json(['error' => 'Artifact file missing on server.'], 404);
 
     $u = ajk_current_user();
-    ajk_enforce_release_access($rel, $u, $m[2]);
+    $mappedSlot = $isPortable ? 'windows_portable' : 'windows_setup';
+    ajk_enforce_release_access($rel, $u, $m[2], $mappedSlot);
     $safeName = ajk_sanitize_download_name($origName ?: basename($storage));
     $size = (int) filesize($fullPath);
     if ($sha === '') $sha = hash_file('sha256', $fullPath) ?: '';
@@ -534,10 +603,8 @@ if ($method === 'POST' && $path === '/api/v1/webhooks/binance-pay') {
     if (!$valid) ajk_json(['returnCode' => 'FAIL', 'returnMessage' => 'Invalid webhook signature.'], 401);
     if (($payload['bizStatus'] ?? '') === 'PAY_SUCCESS' && $tradeNo !== '') {
         $pay = ajk_query_one('SELECT * FROM payments WHERE merchant_trade_no = ? LIMIT 1', [$tradeNo]);
-        if ($pay && ($pay['status'] ?? '') !== 'approved' && ($pay['status'] ?? '') !== 'paid') {
-            $now = ajk_now();
-            ajk_exec("UPDATE payments SET status = 'paid', reviewed_at = ? WHERE id = ?", [$now, (string) $pay['id']]);
-            ajk_notify_user((string) $pay['user_id'], 'Payment Received', 'Your Binance Pay payment was verified via webhook.', 'billing');
+        if ($pay && ($pay['status'] ?? '') !== 'succeeded') {
+            ajk_ext_confirm_payment_and_activate((string) $pay['id'], 'binance_webhook', (string) ($dataObj['transactionId'] ?? $tradeNo));
         }
     }
     ajk_json(['returnCode' => 'SUCCESS', 'returnMessage' => null]);
@@ -596,12 +663,95 @@ if ($method === 'POST' && $path === '/api/v1/account/subscriptions/cancel') {
     ajk_json(['ok' => true, 'subscription' => ajk_query_one('SELECT * FROM subscriptions WHERE id = ?', [(string) $sub['id']])]);
 }
 
+if ($method === 'GET' && $path === '/api/v1/account/downloads') {
+    $u = ajk_require_auth();
+    $uid = (string) $u['id'];
+    $sys = ajk_system_settings();
+    $ent = ajk_user_entitlements($uid);
+    $sub = $ent['subscription'] ?? null;
+    $latestPay = $sub ? ajk_query_one('SELECT status FROM payments WHERE subscription_id = ? ORDER BY created_at DESC LIMIT 1', [(string) $sub['id']]) : null;
+    $paymentVerified = !empty($ent['plan']['is_free']) || ($sub && in_array((string) ($sub['status'] ?? ''), ['active', 'trial', 'trialing'], true) && (!$latestPay || ($latestPay['status'] ?? '') === 'succeeded'));
+
+    $relRows = ajk_query_all('SELECT * FROM software_releases WHERE published = 1 AND archived = 0 ORDER BY is_latest DESC, created_at DESC LIMIT 20');
+    $releases = [];
+    foreach ($relRows as $r) {
+        $fmt = ajk_format_release_row($r);
+        $artMap = (array) ($fmt['artifacts'] ?? []);
+        $slots = [];
+        foreach (ajk_release_slot_specs() as $spec) {
+            $slotName = (string) $spec['slot'];
+            $art = isset($artMap[$slotName]) ? (array) $artMap[$slotName] : null;
+            $available = $art ? !empty($art['available']) : false;
+            $fileName = $art ? (string) ($art['file_name'] ?? '') : '';
+            $sha256 = $art ? (string) ($art['sha256'] ?? '') : '';
+            $sizeBytes = $art ? (int) ($art['size_bytes'] ?? 0) : 0;
+            if (!$available && $slotName === 'windows_setup' && !empty($fmt['setup_available'])) {
+                $available = true;
+                $fileName = (string) $fmt['setup_file_name'];
+                $sha256 = (string) $fmt['setup_sha256'];
+                $sizeBytes = (int) $fmt['setup_size_bytes'];
+            } elseif (!$available && $slotName === 'windows_portable' && !empty($fmt['portable_available'])) {
+                $available = true;
+                $fileName = (string) $fmt['portable_file_name'];
+                $sha256 = (string) $fmt['portable_sha256'];
+                $sizeBytes = (int) $fmt['portable_size_bytes'];
+            }
+            $evalRes = ajk_evaluate_release_access($r, $uid, $slotName);
+            $slots[] = [
+                'slot' => $slotName,
+                'label' => $spec['label'],
+                'category' => $spec['category'],
+                'os' => $spec['os'],
+                'arch' => $spec['arch'],
+                'format' => $spec['format'],
+                'file_name' => $fileName,
+                'sha256' => $sha256,
+                'size_bytes' => $sizeBytes,
+                'available' => $available,
+                'allowed' => $available && $evalRes['allowed'],
+                'reason' => !$available ? 'Build not yet published for this platform' : $evalRes['error'],
+                'download_url' => '/api/v1/releases/' . rawurlencode((string) $r['id']) . '/download-os/' . rawurlencode($slotName),
+            ];
+        }
+        $releases[] = [
+            'id' => $fmt['id'],
+            'version' => $fmt['version'],
+            'title' => $fmt['title'],
+            'channel' => $fmt['channel'],
+            'access_level' => $fmt['access_level'],
+            'min_plan_slug' => $fmt['min_plan_slug'],
+            'is_latest' => $fmt['is_latest'],
+            'release_date' => $fmt['release_date'],
+            'slots' => $slots,
+        ];
+    }
+
+    ajk_json([
+        'downloads_enabled' => !empty($sys['downloads_enabled']),
+        'account_active' => !empty($ent['account_active']),
+        'download_access_override' => $ent['download_access_override'] ?? 'default',
+        'subscription_status' => $sub ? (string) ($sub['status'] ?? 'none') : 'none',
+        'payment_verified' => (bool) $paymentVerified,
+        'plan' => [
+            'id' => $ent['plan']['id'],
+            'slug' => $ent['plan']['slug'],
+            'name' => $ent['plan']['name'],
+            'is_free' => $ent['plan']['is_free'],
+            'purchase_kind' => $ent['plan']['purchase_kind'],
+            'download_access_enabled' => $ent['plan']['download_access_enabled'],
+            'allowed_platforms' => $ent['plan']['allowed_platforms'],
+            'max_release_version' => $ent['plan']['max_release_version'],
+        ],
+        'releases' => $releases,
+    ]);
+}
+
 if ($method === 'POST' && $path === '/api/v1/account/subscriptions/checkout') {
     $u = ajk_require_auth();
     $uid = (string) $u['id'];
     $sys = ajk_system_settings();
-    if (empty($sys['subscriptions_enabled']) || empty($sys['payments_enabled'])) {
-        ajk_json(['error' => 'Subscriptions or payments are currently disabled by the administrator.'], 403);
+    if (empty($sys['subscriptions_enabled'])) {
+        ajk_json(['error' => 'Subscriptions and package checkouts are currently disabled by the administrator.'], 403);
     }
     $b = ajk_json_body();
     $planId = trim((string) ($b['plan_id'] ?? ''));
@@ -612,25 +762,104 @@ if ($method === 'POST' && $path === '/api/v1/account/subscriptions/checkout') {
     $calc = ajk_ext_compute_pricing($planId, $durId, isset($b['coupon_code']) ? (string) $b['coupon_code'] : null, $uid);
     if (!$calc['ok']) ajk_json(['error' => $calc['error']], 400);
 
+    $subtotalCents = (int) $calc['final_amount_cents'];
+    if ($subtotalCents > 0 && empty($sys['payments_enabled'])) {
+        ajk_json(['error' => 'Payments are currently disabled by the administrator.'], 403);
+    }
+    $prov = ajk_query_one('SELECT * FROM payment_providers WHERE provider_key = ? LIMIT 1', [$provKey]);
+    if ($subtotalCents > 0 && (!$prov || empty($prov['is_enabled']))) {
+        ajk_json(['error' => "Payment method \"{$provKey}\" is disabled or unavailable."], 400);
+    }
+
+    $customFields = is_array($b['custom_fields'] ?? null) ? $b['custom_fields'] : [];
+    if ($prov && !empty($prov['required_fields_json'])) {
+        $reqFields = json_decode((string) $prov['required_fields_json'], true);
+        if (is_array($reqFields)) {
+            foreach ($reqFields as $rf) {
+                $rfKey = is_array($rf) ? (string) ($rf['key'] ?? '') : '';
+                if ($rfKey !== '' && !empty($rf['required']) && trim((string) ($customFields[$rfKey] ?? '')) === '') {
+                    ajk_json(['error' => 'Required payment field missing: ' . (string) ($rf['label'] ?? $rfKey)], 400);
+                }
+            }
+        }
+    }
+
+    $feeCents = 0;
+    if ($subtotalCents > 0 && $prov) {
+        $fType = (string) ($prov['fee_type'] ?? 'none');
+        $fVal = (float) ($prov['fee_value'] ?? 0);
+        if ($fType === 'percent' && $fVal > 0) $feeCents = (int) round(($subtotalCents * $fVal) / 100.0);
+        elseif ($fType === 'fixed' && $fVal > 0) $feeCents = (int) round($fVal * 100.0);
+    }
+    $totalCents = $subtotalCents + $feeCents;
+    if ($subtotalCents > 0 && $prov) {
+        $minCents = (int) ($prov['min_amount_cents'] ?? 0);
+        $maxCents = (int) ($prov['max_amount_cents'] ?? 0);
+        if ($minCents > 0 && $totalCents < $minCents) ajk_json(['error' => 'Total amount is below the minimum allowed for this payment method.'], 400);
+        if ($maxCents > 0 && $totalCents > $maxCents) ajk_json(['error' => 'Total amount exceeds the maximum allowed for this payment method.'], 400);
+    }
+
     $payId = ajk_id('pay');
     $tradeNo = 'AJK' . strtoupper(bin2hex(random_bytes(8)));
     $now = ajk_now();
-    $status = $calc['final_amount_cents'] === 0 ? 'approved' : 'pending';
+    $checkoutUrl = '';
+    $qrContent = '';
+    $prepayId = '';
+
+    if ($provKey === 'binance_pay' && $totalCents > 0 && $prov) {
+        $secrets = !empty($prov['encrypted_secrets_json']) ? (json_decode(ajk_decrypt((string) $prov['encrypted_secrets_json']), true) ?: []) : [];
+        if (empty($secrets['api_key']) || empty($secrets['secret_key'])) {
+            ajk_json(['error' => 'Binance Pay API credentials are not configured by the administrator.'], 503);
+        }
+        $pCfg = json_decode((string) ($prov['config_json'] ?? '{}'), true) ?: [];
+        $baseUrl = rtrim((string) ($pCfg['api_base_url'] ?? 'https://bpay.binanceapi.com'), '/');
+        $orderAmt = number_format($totalCents / 100.0, 2, '.', '');
+        $currencyPay = strtoupper((string) ($pCfg['default_pay_currency'] ?? 'USDT'));
+        $origin = ajk_resolve_origin();
+        $reqBody = json_encode([
+            'env' => ['terminalType' => 'WEB'],
+            'merchantTradeNo' => $tradeNo,
+            'orderAmount' => $orderAmt,
+            'currency' => $currencyPay,
+            'description' => substr((string) $plan['name'] . ' — AJK CodeDoctor AI', 0, 120),
+            'goodsDetails' => [['goodsType' => '02', 'goodsCategory' => 'Z000', 'referenceGoodsId' => $planId, 'goodsName' => substr((string) $plan['name'], 0, 120)]],
+            'returnUrl' => $origin . '/dashboard',
+            'cancelUrl' => $origin . '/dashboard',
+        ], JSON_UNESCAPED_SLASHES);
+        $ts = (string) round(microtime(true) * 1000);
+        $nonce = bin2hex(random_bytes(16));
+        $sig = strtoupper(hash_hmac('sha512', "{$ts}\n{$nonce}\n{$reqBody}\n", (string) $secrets['secret_key']));
+        $resp = ajk_safe_http_request('POST', $baseUrl . '/binancepay/openapi/v3/order', [
+            'Content-Type' => 'application/json', 'BinancePay-Timestamp' => $ts, 'BinancePay-Nonce' => $nonce,
+            'BinancePay-Certificate-SN' => (string) $secrets['api_key'], 'BinancePay-Signature' => $sig,
+        ], $reqBody, 12, 65536);
+        $bData = json_decode((string) ($resp['body'] ?? ''), true) ?: [];
+        if (!$resp['ok'] || ($bData['status'] ?? '') !== 'SUCCESS') {
+            ajk_json(['error' => (string) ($bData['errorMessage'] ?? $resp['error'] ?? 'Failed to initialize Binance Pay order.')], 502);
+        }
+        $checkoutUrl = (string) ($bData['data']['checkoutUrl'] ?? '');
+        $qrContent = (string) ($bData['data']['qrcodeLink'] ?? $bData['data']['qrContent'] ?? '');
+        $prepayId = (string) ($bData['data']['prepayId'] ?? '');
+    }
+
     ajk_exec(
         'INSERT INTO payments (id, user_id, subscription_id, plan_id, duration_id, provider_key, coupon_code, base_amount_cents, discount_amount_cents, final_amount_cents, fee_cents, net_amount_cents, currency, status, external_ref, bank_reference, payer_note, custom_fields_json, checkout_url, qr_content, binance_prepay_id, merchant_trade_no, refunded_cents, reviewed_by, reviewed_at, created_at)
-         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)',
+         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)',
         [
             $payId, $uid, $planId, $durId, $provKey, $calc['coupon']['code'] ?? null,
-            $calc['base_amount_cents'], $calc['discount_amount_cents'], $calc['final_amount_cents'], $calc['final_amount_cents'],
-            (string) ($sys['currency'] ?? 'USD'), $status, substr((string) ($b['bank_reference'] ?? ''), 0, 120),
-            substr((string) ($b['payer_note'] ?? ''), 0, 500), json_encode($b['custom_fields'] ?? new stdClass(), JSON_UNESCAPED_SLASHES),
-            '', '', '', $tradeNo, $status === 'approved' ? $now : null, $now,
+            $calc['base_amount_cents'], $calc['discount_amount_cents'], $totalCents, $feeCents, $subtotalCents,
+            (string) ($sys['currency'] ?? 'USD'), 'pending', substr((string) ($b['bank_reference'] ?? ''), 0, 120),
+            substr((string) ($b['payer_note'] ?? ''), 0, 500), json_encode($customFields, JSON_UNESCAPED_SLASHES),
+            $checkoutUrl, $qrContent, $prepayId, $tradeNo, $now,
         ]
     );
     if ($calc['coupon']) {
         ajk_exec('INSERT INTO coupon_redemptions (id, coupon_id, coupon_code, user_id, payment_id, plan_id, duration_id, discount_cents, order_total_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [ajk_id('crd'), (string) $calc['coupon']['id'], (string) $calc['coupon']['code'], $uid, $payId, $planId, $durId, $calc['coupon_discount_cents'], $calc['final_amount_cents'], $now]);
+            [ajk_id('crd'), (string) $calc['coupon']['id'], (string) $calc['coupon']['code'], $uid, $payId, $planId, $durId, $calc['coupon_discount_cents'], $totalCents, $now]);
         ajk_exec('UPDATE coupons SET redemptions_count = redemptions_count + 1 WHERE id = ?', [(string) $calc['coupon']['id']]);
+    }
+    if ($totalCents === 0) {
+        ajk_ext_confirm_payment_and_activate($payId, $uid, 'zero_total_auto');
     }
     ajk_json(['payment' => ajk_query_one('SELECT * FROM payments WHERE id = ?', [$payId]), 'pricing' => $calc], 201);
 }
@@ -658,8 +887,8 @@ if ($method === 'POST' && preg_match('#^/api/v1/account/payments/([a-zA-Z0-9_\-]
     if (!$resp['ok']) ajk_json(['reconciled' => false, 'error' => $resp['error'] ?? 'Binance Pay query failed.'], 502);
     $data = json_decode((string) $resp['body'], true) ?: [];
     $orderStatus = (string) ($data['data']['status'] ?? 'UNKNOWN');
-    if ($orderStatus === 'PAID' && ($pay['status'] ?? '') !== 'paid') {
-        ajk_exec("UPDATE payments SET status = 'paid', reviewed_at = ? WHERE id = ?", [ajk_now(), (string) $pay['id']]);
+    if ($orderStatus === 'PAID' && ($pay['status'] ?? '') !== 'succeeded') {
+        ajk_ext_confirm_payment_and_activate((string) $pay['id'], (string) $u['id'], (string) ($data['data']['transactionId'] ?? (string) $pay['merchant_trade_no']));
     }
     ajk_json(['reconciled' => $orderStatus === 'PAID', 'binance_status' => $orderStatus, 'payment' => ajk_query_one('SELECT * FROM payments WHERE id = ?', [(string) $pay['id']])]);
 }

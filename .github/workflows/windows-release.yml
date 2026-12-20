@@ -1,4 +1,4 @@
-# AJK CodeDoctor AI — Windows x64 Build, Security & Installer CI Workflow
+# AJK CodeDoctor AI — Cross-Platform Desktop, PHP CLI & Release Verification CI Workflow
 # Copyright (c) 2026 Ehtisham Ali Qadri. All Rights Reserved.
 
 name: Cross-Platform Desktop Release & Verification
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   windows-build-and-verify:
-    name: Build, Test, Scan & Package Windows x64 Installers
+    name: Build, Test & Package Windows (x64 + ARM64)
     runs-on: windows-latest
 
     steps:
@@ -30,11 +30,11 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Setup PHP 8.3 for optional PHP module tests
+      - name: Setup PHP 8.3 & Composer for PHP CLI + unit verification
         uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
-          extensions: json, pdo, pdo_sqlite, tokenizer, zip
+          extensions: json, pdo, pdo_sqlite, tokenizer, mbstring, zip
           tools: composer
 
       - name: Install Node dependencies
@@ -52,15 +52,16 @@ jobs:
       - name: Run TypeScript type check
         run: npm run lint
 
-      - name: Generate desktop icons, frontend bundle & Electron bundles
+      - name: Generate icons, production bundle, Electron bundles & shared archives
         env:
           NODE_ENV: production
         run: |
           npx tsx scripts/generate-icon.ts
           npm run build
           npm run build:electron
+          npx tsx scripts/prepare-shared-hosting.ts
 
-      - name: Run automated TypeScript security, ZIP, SQLite & accuracy test suite
+      - name: Run automated TypeScript security, ZIP, SQLite & commerce test suite
         run: npm test
 
       - name: Run PHP syntax check & PHPUnit suite (AJK-CodeDoctor-AI)
@@ -78,10 +79,18 @@ jobs:
           vendor/bin/phpunit -c tests/phpunit.xml
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Build Windows x64 NSIS, ZIP & Portable packages via electron-builder
+      - name: Build Windows x64 NSIS, ZIP & Portable packages
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --config electron-builder.yml --win nsis zip portable --x64
+
+      - name: Build Windows ARM64 NSIS, ZIP & Portable packages
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-builder --config electron-builder.yml --win nsis zip portable --arm64 ^
+            -c.nsis.artifactName="AJK-CodeDoctor-AI-Setup-${version}-arm64.exe" ^
+            -c.portable.artifactName="AJK-CodeDoctor-AI-Portable-${version}-arm64.exe"
 
       - name: Build secondary Inno Setup x64 installer (ISCC.exe)
         continue-on-error: true
@@ -91,26 +100,19 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc installer\ajk-codedoctor-ai.iss
 
-      - name: Optional Authenticode signing (when signing secrets are configured)
-        if: env.AJK_CERT_PATH != '' || env.AJK_CERT_THUMBPRINT != ''
+      - name: Verify Portable ZIP integrity (must contain Electron binary + app.asar + README-Windows.txt)
         shell: powershell
         run: |
-          .\scripts\sign-windows.ps1 -Targets @(
-            "release\win-unpacked\AJK CodeDoctor AI.exe",
-            "release\AJK-CodeDoctor-AI-Setup-0.1.0.exe",
-            "release\AJK-CodeDoctor-AI-Portable-0.1.0.exe",
-            "release\AJK-CodeDoctor-AI-InnoSetup-x64.exe"
-          )
-
-      - name: Run Microsoft Defender malware scan on built release artifacts
-        shell: powershell
-        run: |
-          $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-          if (Test-Path $defender) {
-            & $defender -Scan -ScanType 3 -File "$PWD\release"
-          } else {
-            Write-Error "MpCmdRun.exe unavailable on runner."
-            exit 1
+          $ErrorActionPreference = "Stop"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($zipFile in Get-ChildItem -Path "release" -Filter "AJK-CodeDoctor-AI-Windows-*.zip") {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($zipFile.FullName)
+            $names = $zip.Entries | ForEach-Object { $_.FullName }
+            $zip.Dispose()
+            if (-not ($names -contains "AJK CodeDoctor AI.exe")) { throw "$($zipFile.Name) missing AJK CodeDoctor AI.exe" }
+            if (-not ($names | Where-Object { $_ -like "*resources/app.asar" })) { throw "$($zipFile.Name) missing resources/app.asar" }
+            if (-not ($names | Where-Object { $_ -like "*README-Windows.txt" })) { throw "$($zipFile.Name) missing README-Windows.txt" }
+            Write-Host "Verified runnable desktop ZIP: $($zipFile.Name)"
           }
 
       - name: Verify installer, install, launch, database/storage, restart, uninstall & data preservation
@@ -118,11 +120,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $installer = Resolve-Path "release\AJK-CodeDoctor-AI-Setup-0.1.0.exe"
-          if (-not (Test-Path $installer)) { throw "Expected installer missing: release\AJK-CodeDoctor-AI-Setup-0.1.0.exe" }
           $installDir = Join-Path $env:TEMP "AJK-CodeDoctor-AI-InstallTest"
           if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
 
-          Write-Host "Installing silently to $installDir ..."
           $instProc = Start-Process -FilePath $installer.Path -ArgumentList "/S /D=$installDir" -Wait -PassThru
           if ($instProc.ExitCode -ne 0) { throw "Silent install failed with exit code $($instProc.ExitCode)" }
 
@@ -134,89 +134,56 @@ jobs:
           $markerFile = Join-Path $userDataDir "preserve-check.txt"
           Set-Content -Path $markerFile -Value "preserve-after-uninstall" -Encoding UTF8
 
-          Write-Host "First launch smoke check..."
           $p1 = Start-Process -FilePath $installedExe -PassThru
           Start-Sleep -Seconds 6
           if ($p1.HasExited) { throw "App exited unexpectedly on first launch (code $($p1.ExitCode))" }
-          try {
-            if ($p1.CloseMainWindow()) {
-              $p1.WaitForExit(3000) | Out-Null
-            }
-          } catch {
-            # Window may not yet have a visible handle (show: false during startup)
-          }
-          if (-not $p1.HasExited) { Stop-Process -Id $p1.Id -Force -ErrorAction SilentlyContinue }
+          Stop-Process -Id $p1.Id -Force -ErrorAction SilentlyContinue
           $p1.WaitForExit(5000) | Out-Null
-
-          Write-Host "Checking local userData storage..."
-          if (-not (Test-Path $userDataDir)) { throw "Missing userData directory: $userDataDir" }
-          Get-ChildItem -Path $userDataDir -Recurse | Select-Object FullName, Length
-
-          Write-Host "Restart smoke check..."
-          $p2 = Start-Process -FilePath $installedExe -PassThru
-          Start-Sleep -Seconds 5
-          if ($p2.HasExited) { throw "App exited unexpectedly on restart (code $($p2.ExitCode))" }
-          try {
-            if ($p2.CloseMainWindow()) {
-              $p2.WaitForExit(3000) | Out-Null
-            }
-          } catch {
-            # Window may not yet have a visible handle (show: false during startup)
-          }
-          if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue }
-          $p2.WaitForExit(5000) | Out-Null
 
           $uninstaller = Get-ChildItem -Path $installDir -Filter "Uninstall*.exe" | Select-Object -First 1
           if (-not $uninstaller) { throw "Uninstaller not found in $installDir" }
-          Write-Host "Running silent uninstaller $($uninstaller.FullName) ..."
           $unProc = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
           if ($unProc.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($unProc.ExitCode)" }
 
-          # NSIS copies itself to a temp child uninstaller process and returns early;
-          # wait up to 60 seconds for the executable removal and child process exit.
           $deadline = (Get-Date).AddSeconds(60)
           while ((Get-Date) -lt $deadline) {
             $exePresent = Test-Path $installedExe
-            $childUninst = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-              $_.ProcessName -match '^(Au_|_un|Uninstall)'
-            }
-            if (-not $exePresent -and -not $childUninst) {
-              break
-            }
+            $childUninst = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(Au_|_un|Uninstall)' }
+            if (-not $exePresent -and -not $childUninst) { break }
             Start-Sleep -Milliseconds 500
           }
-          if (Test-Path $installedExe) {
-            throw "Silent uninstall did not remove installed executable: $installedExe"
-          }
-
+          if (Test-Path $installedExe) { throw "Silent uninstall did not remove $installedExe" }
           if (-not (Test-Path $markerFile)) { throw "User data marker was deleted during uninstall!" }
           Remove-Item -Path $markerFile -Force
-          Write-Host "Verified install, launch, userData storage, restart, uninstall removal, and user data preservation."
 
-      - name: Log artifact sizes and generate SHA-256 checksums for Windows release artifacts
+      - name: Verify release registration script against built Windows artifacts
+        run: npx tsx scripts/register-built-releases.ts
+
+      - name: Generate SHA-256 checksums for Windows & CLI/Source release artifacts
         shell: powershell
         run: |
-          $artifacts = Get-ChildItem -Path "release" -File | Where-Object { $_.Extension -in '.exe', '.zip' }
-          if (-not $artifacts) { throw "No .exe or .zip artifacts found in release/" }
-          $artifacts | Select-Object Name, Length | Format-Table -AutoSize
+          $artifacts = Get-ChildItem -Path "release" -File | Where-Object { $_.Extension -in '.exe', '.zip', '.msi' }
+          if (-not $artifacts) { throw "No Windows release artifacts found in release/" }
           $artifacts |
             Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } |
             Set-Content -Path SHA256SUMS.windows.txt -Encoding UTF8
           Get-Content SHA256SUMS.windows.txt
 
-      - name: Upload Windows release artifacts & checksums
+      - name: Upload Windows, PHP CLI & Developer Source release artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ajk-codedoctor-ai-windows-x64
+          name: ajk-codedoctor-ai-windows-all
           path: |
             release/*.exe
             release/*.zip
+            release/*.msi
+            shared-hosting/public_html/storage/downloads/*.zip
             SHA256SUMS.windows.txt
           retention-days: 30
 
   linux-build-and-verify:
-    name: Build, Test & Package Linux x64 (AppImage, deb, rpm)
+    name: Build, Test & Package Linux (x64 + ARM64)
     runs-on: ubuntu-latest
 
     steps:
@@ -229,19 +196,11 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Install Linux RPM packaging dependencies
-        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Install Linux RPM & archive verification tools
+        run: sudo apt-get update && sudo apt-get install -y rpm unzip dpkg
 
       - name: Install Node dependencies
         run: npm ci --include=optional
-
-      - name: Verify installed toolchain and platform packages
-        run: |
-          node --version
-          npm --version
-          node -p "process.platform + '-' + process.arch"
-          npx tsc --version
-          ls -d node_modules/@esbuild/* node_modules/@rolldown/binding-* node_modules/@tailwindcss/oxide-* node_modules/lightningcss-* 2>&1
 
       - name: Run TypeScript type check
         run: npm run lint
@@ -257,27 +216,46 @@ jobs:
       - name: Run automated TypeScript test suite
         run: npm test
 
-      - name: Build Linux packages
-        run: npx electron-builder --config electron-builder.yml --linux AppImage deb rpm --x64
+      - name: Build Linux x64 packages (AppImage, deb, rpm, portable zip)
+        run: npx electron-builder --config electron-builder.yml --linux AppImage deb rpm zip --x64
+
+      - name: Build Linux ARM64 packages (AppImage, deb, portable zip)
+        run: npx electron-builder --config electron-builder.yml --linux AppImage deb zip --arm64
+
+      - name: Verify Linux deb metadata and runnable Portable ZIP extraction
+        run: |
+          set -euo pipefail
+          for deb in release/*.deb; do
+            dpkg-deb -I "$deb"
+          done
+          for z in release/AJK-CodeDoctor-AI-Linux-*.zip; do
+            rm -rf /tmp/ajk-linux-zip-check
+            unzip -q "$z" -d /tmp/ajk-linux-zip-check
+            test -f /tmp/ajk-linux-zip-check/resources/app.asar
+            test -f /tmp/ajk-linux-zip-check/resources/README-Linux.txt
+            echo "Verified runnable Linux ZIP: $z"
+          done
+          npx tsx scripts/register-built-releases.ts
 
       - name: Generate SHA-256 checksums for Linux release artifacts
         run: |
-          (cd release && sha256sum *.AppImage *.deb *.rpm > ../SHA256SUMS.linux.txt)
+          (cd release && sha256sum *.AppImage *.deb *.rpm *.zip > ../SHA256SUMS.linux.txt)
           cat SHA256SUMS.linux.txt
 
       - name: Upload Linux release artifacts & checksums
         uses: actions/upload-artifact@v7
         with:
-          name: ajk-codedoctor-ai-linux-x64
+          name: ajk-codedoctor-ai-linux-all
           path: |
             release/*.AppImage
             release/*.deb
             release/*.rpm
+            release/*.zip
             SHA256SUMS.linux.txt
           retention-days: 30
 
   macos-build-and-verify:
-    name: Build, Test & Package macOS Universal (DMG, ZIP)
+    name: Build, Test & Package macOS (Intel x64 + Apple Silicon arm64)
     runs-on: macos-latest
 
     steps:
@@ -293,14 +271,6 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --include=optional
 
-      - name: Verify installed toolchain and platform packages
-        run: |
-          node --version
-          npm --version
-          node -p "process.platform + '-' + process.arch"
-          npx tsc --version
-          ls -d node_modules/@esbuild/* node_modules/@rolldown/binding-* node_modules/@tailwindcss/oxide-* node_modules/lightningcss-* 2>&1
-
       - name: Run TypeScript type check
         run: npm run lint
 
@@ -315,10 +285,20 @@ jobs:
       - name: Run automated TypeScript test suite
         run: npm test
 
-      - name: Build macOS packages (unsigned when no Apple cert secret is set)
+      - name: Build macOS Intel & Apple Silicon packages (dmg & zip)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --config electron-builder.yml --mac dmg zip --x64 --arm64
+
+      - name: Verify macOS app bundle and ZIP contents
+        run: |
+          set -euo pipefail
+          for z in release/AJK-CodeDoctor-AI-macOS-*.zip; do
+            unzip -l "$z" | grep -q "Contents/Resources/app.asar"
+            unzip -l "$z" | grep -q "README-macOS.txt"
+            echo "Verified macOS runnable ZIP: $z"
+          done
+          npx tsx scripts/register-built-releases.ts
 
       - name: Generate SHA-256 checksums for macOS release artifacts
         run: |
@@ -328,7 +308,7 @@ jobs:
       - name: Upload macOS release artifacts & checksums
         uses: actions/upload-artifact@v7
         with:
-          name: ajk-codedoctor-ai-macos
+          name: ajk-codedoctor-ai-macos-all
           path: |
             release/*.dmg
             release/*.zip

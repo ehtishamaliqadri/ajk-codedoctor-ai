@@ -65,6 +65,7 @@ import {
   setAdminPackageLifecycle,
   softDeleteAdminUser,
   updateAdminUser,
+  updateAdminUserDownloadAccess,
   updateCentralizedSettings,
   uploadAdminMultiOsBinary,
   uploadAdminReleaseBinary,
@@ -92,6 +93,7 @@ import { AdminResearchPanel } from './admin/AdminResearchPanel';
 import { AdminSeoIntelPanel } from './admin/AdminSeoIntelPanel';
 import { AdminSectionsExtra, type ExtraAdminSectionId } from './admin/AdminSectionsExtra';
 import { formatFileSize, formatMoneyCents } from './PublicSaasSections';
+import { RELEASE_SLOT_SPECS, type ReleaseSlotSpec } from '../../shared/releaseSlots';
 
 export type AdminTab =
   | 'overview'
@@ -192,6 +194,10 @@ export function AdminDashboard({
     description: '',
     badge_label: '',
     is_free: false,
+    purchase_kind: 'subscription' as 'subscription' | 'one_time',
+    allowed_platforms: ['*'] as string[],
+    download_access_enabled: true,
+    max_release_version: '',
     sort_order: 50,
     is_active: true,
   });
@@ -721,12 +727,30 @@ export function AdminDashboard({
                     description: planForm.description,
                     badge_label: planForm.badge_label,
                     is_free: planForm.is_free,
+                    purchase_kind: planForm.purchase_kind,
+                    allowed_platforms: planForm.allowed_platforms.length > 0 ? planForm.allowed_platforms : ['*'],
+                    download_access_enabled: planForm.download_access_enabled,
+                    max_release_version: planForm.max_release_version.trim(),
                     sort_order: Number(planForm.sort_order),
                     is_active: planForm.is_active,
                   });
                   setNotice(`Package "${saved.name}" saved.`);
                   setSelectedPlanId(saved.id);
-                  setPlanForm({ id: '', slug: '', name: '', tagline: '', description: '', badge_label: '', is_free: false, sort_order: 50, is_active: true });
+                  setPlanForm({
+                    id: '',
+                    slug: '',
+                    name: '',
+                    tagline: '',
+                    description: '',
+                    badge_label: '',
+                    is_free: false,
+                    purchase_kind: 'subscription',
+                    allowed_platforms: ['*'],
+                    download_access_enabled: true,
+                    max_release_version: '',
+                    sort_order: 50,
+                    is_active: true,
+                  });
                   await loadAllAdminTab('packages');
                 } catch (err: unknown) {
                   setErrorMsg(err instanceof Error ? err.message : 'Unable to save package.');
@@ -787,6 +811,62 @@ export function AdminDashboard({
                   Free Tier
                 </label>
               </div>
+              <div className="grid grid-cols-2 gap-3 items-center">
+                <select
+                  value={planForm.purchase_kind}
+                  onChange={(e) => setPlanForm({ ...planForm, purchase_kind: e.target.value as 'subscription' | 'one_time' })}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                >
+                  <option value="subscription">Subscription</option>
+                  <option value="one_time">One-Time / Lifetime</option>
+                </select>
+                <input
+                  type="text"
+                  value={planForm.max_release_version}
+                  onChange={(e) => setPlanForm({ ...planForm, max_release_version: e.target.value })}
+                  placeholder="Max version (e.g. 0.1.0)"
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
+                  <input
+                    type="checkbox"
+                    checked={planForm.download_access_enabled}
+                    onChange={(e) => setPlanForm({ ...planForm, download_access_enabled: e.target.checked })}
+                  />
+                  Downloads Enabled
+                </label>
+                <span aria-hidden="true">·</span>
+                {([
+                  ['*', 'All'],
+                  ['windows', 'Win'],
+                  ['linux', 'Linux'],
+                  ['macos', 'macOS'],
+                  ['php_cli', 'CLI'],
+                  ['source_code', 'Source'],
+                ] as [string, string][]).map(([key, label]) => {
+                  const checked = key === '*' ? planForm.allowed_platforms.includes('*') : planForm.allowed_platforms.includes(key);
+                  return (
+                    <label key={key} className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (key === '*') {
+                            setPlanForm({ ...planForm, allowed_platforms: e.target.checked ? ['*'] : ['windows'] });
+                            return;
+                          }
+                          const rest = planForm.allowed_platforms.filter((x) => x !== '*' && x !== key);
+                          const next = e.target.checked ? [...rest, key] : rest.length > 0 ? rest : ['*'];
+                          setPlanForm({ ...planForm, allowed_platforms: next });
+                        }}
+                      />
+                      {label}
+                    </label>
+                  );
+                })}
+              </div>
               <div className="flex gap-2">
                 <button type="submit" className="px-4 py-2 font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer">
                   {planForm.id ? 'Update Package' : 'Create Package'}
@@ -794,7 +874,23 @@ export function AdminDashboard({
                 {planForm.id && (
                   <button
                     type="button"
-                    onClick={() => setPlanForm({ id: '', slug: '', name: '', tagline: '', description: '', badge_label: '', is_free: false, sort_order: 50, is_active: true })}
+                    onClick={() =>
+                      setPlanForm({
+                        id: '',
+                        slug: '',
+                        name: '',
+                        tagline: '',
+                        description: '',
+                        badge_label: '',
+                        is_free: false,
+                        purchase_kind: 'subscription',
+                        allowed_platforms: ['*'],
+                        download_access_enabled: true,
+                        max_release_version: '',
+                        sort_order: 50,
+                        is_active: true,
+                      })
+                    }
                     className="px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer"
                   >
                     New
@@ -842,6 +938,10 @@ export function AdminDashboard({
                             description: p.description,
                             badge_label: p.badge_label,
                             is_free: p.is_free,
+                            purchase_kind: p.purchase_kind || 'subscription',
+                            allowed_platforms: p.allowed_platforms && p.allowed_platforms.length > 0 ? p.allowed_platforms : ['*'],
+                            download_access_enabled: p.download_access_enabled !== false,
+                            max_release_version: p.max_release_version || '',
                             sort_order: p.sort_order,
                             is_active: p.is_active,
                           });
@@ -1037,7 +1137,7 @@ export function AdminDashboard({
                   >
                     {durations.map((d) => (
                       <option key={d.id} value={d.id}>
-                        {d.label} ({d.months} mo)
+                        {d.months === 0 ? `${d.label} (Lifetime)` : `${d.label} (${d.months} mo)`}
                       </option>
                     ))}
                   </select>
@@ -1107,7 +1207,7 @@ export function AdminDashboard({
                   />
                   <input
                     type="number"
-                    min="1"
+                    min="0"
                     max="240"
                     value={durForm.months}
                     onChange={(e) => setDurForm({ ...durForm, months: Number(e.target.value) })}
@@ -1121,7 +1221,7 @@ export function AdminDashboard({
                 <div className="flex flex-wrap gap-2">
                   {durations.map((d) => (
                     <span key={d.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-                      {d.label} ({d.months}m)
+                      {d.months === 0 ? `${d.label} (Lifetime)` : `${d.label} (${d.months}m)`}
                       <button
                         type="button"
                         onClick={async () => {
@@ -1298,6 +1398,7 @@ export function AdminDashboard({
                     <th className="py-2.5 px-4">Role</th>
                     <th className="py-2.5 px-4">Plan</th>
                     <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4">Download Access</th>
                     <th className="py-2.5 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -1311,6 +1412,27 @@ export function AdminDashboard({
                       <td className="py-3 px-4">{u.role}</td>
                       <td className="py-3 px-4">{u.plan_name || 'Starter'}</td>
                       <td className="py-3 px-4">{u.status}{u.deleted_at ? ' (Soft-Deleted)' : ''}</td>
+                      <td className="py-3 px-4">
+                        <select
+                          aria-label={`Download access override for ${u.email}`}
+                          value={u.download_access_override || 'default'}
+                          onChange={async (e) => {
+                            const nextVal = e.target.value as 'default' | 'granted' | 'revoked';
+                            try {
+                              await updateAdminUserDownloadAccess(u.id, nextVal);
+                              setNotice(`Updated download access for ${u.email} (${nextVal}).`);
+                              await loadAllAdminTab('users');
+                            } catch (err: unknown) {
+                              setErrorMsg(err instanceof Error ? err.message : 'Unable to update download access.');
+                            }
+                          }}
+                          className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                        >
+                          <option value="default">Plan Default</option>
+                          <option value="granted">Granted (Override)</option>
+                          <option value="revoked">Revoked (Override)</option>
+                        </select>
+                      </td>
                       <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                         {u.role !== 'admin' && !u.deleted_at && (
                           <button
@@ -1797,84 +1919,86 @@ export function AdminDashboard({
                   <div>Portable: {rel.portable_available ? `${rel.portable_file_name} (${rel.portable_sha256.slice(0, 16)}...)` : 'Not uploaded'}</div>
                 </div>
 
-                {/* Cross-Platform OS Slot Binary Uploaders (Windows / Linux / macOS) */}
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                {/* Cross-Platform OS & Architecture Binary Uploaders */}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
                   <div className="font-semibold text-slate-700 dark:text-slate-300">
-                    Multi-OS Installer Slots (Windows / Linux / macOS)
+                    Multi-Platform Distribution Slots ({RELEASE_SLOT_SPECS.length} verified formats across Windows, Linux, macOS, CLI &amp; Source)
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    {[
-                      ['windows_setup', 'Win Setup (.exe)', '.exe'],
-                      ['windows_msi', 'Win Enterprise (.msi)', '.msi'],
-                      ['windows_portable', 'Win Portable (.exe)', '.exe,.zip'],
-                      ['windows_zip', 'Win Archive (.zip)', '.zip'],
-                      ['linux_appimage', 'Linux (.AppImage)', '.AppImage,.appimage'],
-                      ['linux_deb', 'Linux (.deb)', '.deb'],
-                      ['linux_rpm', 'Linux (.rpm)', '.rpm'],
-                      ['mac_dmg', 'macOS (.dmg)', '.dmg'],
-                      ['mac_pkg', 'macOS (.pkg)', '.pkg'],
-                      ['mac_zip', 'macOS (.zip)', '.zip'],
-                    ].map(([slot, label, acceptAttr]) => {
-                      const art = rel.artifacts?.[slot];
-                      return (
-                        <div
-                          key={slot}
-                          className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-col justify-between gap-2"
-                        >
-                          <label className="cursor-pointer flex flex-col gap-1">
-                            <span className="font-medium text-slate-800 dark:text-slate-200">{label}</span>
-                            <span className="text-[10px] font-mono truncate text-slate-500">
-                              {art ? `${art.file_name} (${art.sha256.slice(0, 10)}…)` : 'Upload binary…'}
-                            </span>
-                            <span className="text-[10px] text-blue-700 dark:text-blue-400 underline">
-                              {art ? 'Replace file' : 'Select file'}
-                            </span>
-                            <input
-                              type="file"
-                              accept={acceptAttr}
-                              className="hidden"
-                              onChange={async (e) => {
-                                const file = e.target.files?.[0];
-                                if (!file) return;
-                                setErrorMsg(null);
-                                try {
-                                  await uploadAdminMultiOsBinary(rel.id, slot, file);
-                                  setNotice(`Uploaded ${slot} binary (${file.name}) and computed SHA-256.`);
-                                  await loadAllAdminTab('releases');
-                                } catch (err: unknown) {
-                                  setErrorMsg(err instanceof Error ? err.message : 'Upload failed.');
-                                }
-                              }}
-                            />
-                          </label>
-                          {art && (
-                            <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-200 dark:border-slate-800 text-[10px]">
-                              <span className={art.available ? 'text-emerald-600 font-semibold' : 'text-amber-600 font-semibold'}>
-                                {art.enabled === false ? 'Disabled' : art.available ? 'Active' : 'Missing'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  setErrorMsg(null);
-                                  try {
-                                    const nextEnabled = art.enabled === false;
-                                    await toggleAdminReleaseArtifact(rel.id, slot, nextEnabled);
-                                    setNotice(`${slot} ${nextEnabled ? 'enabled' : 'disabled'} for public downloads.`);
-                                    await loadAllAdminTab('releases');
-                                  } catch (err: unknown) {
-                                    setErrorMsg(err instanceof Error ? err.message : 'Failed to toggle installer.');
-                                  }
-                                }}
-                                className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                              >
-                                {art.enabled === false ? 'Enable' : 'Disable'}
-                              </button>
-                            </div>
-                          )}
+                  {(['Windows (x64 & ARM64)', 'Linux (x64 & ARM64)', 'macOS (Intel & Apple Silicon)', 'CLI & Source Archives'] as const).map((groupName) => {
+                    const groupSpecs = RELEASE_SLOT_SPECS.filter((s: ReleaseSlotSpec) => s.adminGroup === groupName);
+                    return (
+                      <div key={groupName} className="space-y-2">
+                        <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                          {groupName}
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                          {groupSpecs.map((spec) => {
+                            const art = rel.artifacts?.[spec.slot];
+                            const acceptAttr = spec.extensions.join(',');
+                            return (
+                              <div
+                                key={spec.slot}
+                                className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-col justify-between gap-2"
+                              >
+                                <label className="cursor-pointer flex flex-col gap-1">
+                                  <span className="font-medium text-slate-800 dark:text-slate-200">{spec.label}</span>
+                                  <span className="text-[10px] font-mono truncate text-slate-500 tabular-nums">
+                                    {art
+                                      ? `${art.file_name} (${formatFileSize(art.size_bytes)} · ${art.sha256.slice(0, 8)}…)`
+                                      : `${spec.format} (${spec.arch.toUpperCase()})`}
+                                  </span>
+                                  <span className="text-[10px] text-blue-700 dark:text-blue-400 underline">
+                                    {art ? 'Replace file' : 'Select file'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept={acceptAttr}
+                                    className="hidden"
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      if (!file) return;
+                                      setErrorMsg(null);
+                                      try {
+                                        await uploadAdminMultiOsBinary(rel.id, spec.slot, file);
+                                        setNotice(`Uploaded ${spec.slot} binary (${file.name}) and computed SHA-256.`);
+                                        await loadAllAdminTab('releases');
+                                      } catch (err: unknown) {
+                                        setErrorMsg(err instanceof Error ? err.message : 'Upload failed.');
+                                      }
+                                    }}
+                                  />
+                                </label>
+                                {art && (
+                                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-200 dark:border-slate-800 text-[10px]">
+                                    <span className={art.enabled === false ? 'text-amber-600 font-semibold' : art.available ? 'text-emerald-600 font-semibold' : 'text-amber-600 font-semibold'}>
+                                      {art.enabled === false ? 'Disabled' : art.available ? 'Active' : 'Missing'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        setErrorMsg(null);
+                                        try {
+                                          const nextEnabled = art.enabled === false;
+                                          await toggleAdminReleaseArtifact(rel.id, spec.slot, nextEnabled);
+                                          setNotice(`${spec.slot} ${nextEnabled ? 'enabled' : 'disabled'} for public downloads.`);
+                                          await loadAllAdminTab('releases');
+                                        } catch (err: unknown) {
+                                          setErrorMsg(err instanceof Error ? err.message : 'Failed to toggle installer.');
+                                        }
+                                      }}
+                                      className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                                    >
+                                      {art.enabled === false ? 'Enable' : 'Disable'}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ))}

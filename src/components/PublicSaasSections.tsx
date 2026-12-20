@@ -20,8 +20,9 @@ import {
 } from 'lucide-react';
 import {
   confirmSaasPasswordReset,
+  downloadDedicatedCliPackage,
+  downloadDeveloperSourcePackage,
   downloadOsReleaseBinary,
-  downloadPhpReleasePackage,
   downloadReleaseBinary,
   fetchPublicPlans,
   fetchPublicReleases,
@@ -30,7 +31,6 @@ import {
   requestSaasPasswordReset,
   verifySaasEmailToken,
 } from '../api';
-import { PRODUCT_FACTS } from '../seo/siteCatalog';
 import type {
   BillingDuration,
   EffectiveEntitlements,
@@ -42,6 +42,23 @@ import type {
 
 import { formatStorageBytes } from '../../shared/productIdentity';
 import { ENTITLEMENT_DEFINITIONS } from '../../shared/entitlementRegistry';
+import {
+  RELEASE_SLOT_SPECS,
+  type ReleaseArch,
+  type ReleaseCategory,
+} from '../../shared/releaseSlots';
+
+function formatAllowedPlatformsLabel(platforms?: string[]): string {
+  if (!platforms || platforms.length === 0 || platforms.includes('*')) return 'All Platforms';
+  const labels: Record<string, string> = {
+    windows: 'Windows',
+    linux: 'Linux',
+    macos: 'macOS',
+    php_cli: 'PHP CLI',
+    source_code: 'Source',
+  };
+  return platforms.map((p) => labels[p] || p).join(', ');
+}
 
 export function formatMoneyCents(cents: number, currency = 'USD'): string {
   const symbol = currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : currency === 'PKR' ? 'PKR ' : '$';
@@ -281,7 +298,7 @@ export function PublicPricingSection({ signedInUser, onSelectPlan, onNavigate }:
                     </p>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1">
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
                     {plan.is_free ? (
                       <div className="font-display text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
                         {formatMoneyCents(0, currency)}
@@ -301,11 +318,13 @@ export function PublicPricingSection({ signedInUser, onSelectPlan, onNavigate }:
                           {formatMoneyCents(computed.final_price_cents, currency)}
                           <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
                             {' '}
-                            / {activeDuration?.label || 'term'}
+                            / {activeDuration?.months === 0 || plan.purchase_kind === 'one_time' ? 'One-Time' : activeDuration?.label || 'term'}
                           </span>
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                          Effective {formatMoneyCents(computed.effective_monthly_cents, currency)} / month
+                          {activeDuration?.months === 0 || plan.purchase_kind === 'one_time'
+                            ? 'Lifetime access · No recurring renewal'
+                            : `Effective ${formatMoneyCents(computed.effective_monthly_cents, currency)} / month`}
                           {pricingRow?.promo_label ? ` · ${pricingRow.promo_label}` : ''}
                         </div>
                       </>
@@ -314,6 +333,21 @@ export function PublicPricingSection({ signedInUser, onSelectPlan, onNavigate }:
                         Not priced for {activeDuration?.label || 'this duration'}
                       </div>
                     )}
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>{plan.purchase_kind === 'one_time' ? 'One-Time License' : 'Subscription'}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>
+                        {plan.download_access_enabled === false
+                          ? 'Web SaaS Only'
+                          : `Platforms: ${formatAllowedPlatformsLabel(plan.allowed_platforms)}`}
+                      </span>
+                      {plan.max_release_version && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="font-mono">Up to v{plan.max_release_version}</span>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   <ul className="space-y-2 pt-2 text-xs text-slate-700 dark:text-slate-300">
@@ -468,27 +502,12 @@ interface PublicDownloadsSectionProps {
   onNavigate: (path: string) => void;
 }
 
-type DesktopOsFilter = 'all' | 'windows' | 'macos' | 'linux';
+type DesktopOsFilter = 'all' | 'windows' | 'linux' | 'macos';
+type DesktopArchFilter = 'all' | 'x64' | 'arm64' | 'universal';
 
-interface DesktopSlotSpec {
-  slot: string;
-  os: 'windows' | 'macos' | 'linux';
-  label: string;
-  formatBadge: string;
-}
-
-const DESKTOP_SLOT_SPECS: DesktopSlotSpec[] = [
-  { slot: 'windows_setup', os: 'windows', label: 'Windows Setup Installer', formatBadge: '.exe' },
-  { slot: 'windows_msi', os: 'windows', label: 'Windows Enterprise MSI', formatBadge: '.msi' },
-  { slot: 'windows_portable', os: 'windows', label: 'Windows Portable Binary', formatBadge: '.exe / .zip' },
-  { slot: 'windows_zip', os: 'windows', label: 'Windows Desktop Archive', formatBadge: '.zip' },
-  { slot: 'mac_dmg', os: 'macos', label: 'macOS Disk Image', formatBadge: '.dmg' },
-  { slot: 'mac_pkg', os: 'macos', label: 'macOS Installer Package', formatBadge: '.pkg' },
-  { slot: 'mac_zip', os: 'macos', label: 'macOS Portable Archive', formatBadge: '.zip' },
-  { slot: 'linux_appimage', os: 'linux', label: 'Linux Universal AppImage', formatBadge: '.AppImage' },
-  { slot: 'linux_deb', os: 'linux', label: 'Linux Debian / Ubuntu Package', formatBadge: '.deb' },
-  { slot: 'linux_rpm', os: 'linux', label: 'Linux Fedora / RHEL Package', formatBadge: '.rpm' },
-];
+const DESKTOP_BINARY_SLOT_SPECS = RELEASE_SLOT_SPECS.filter(
+  (spec) => spec.category === 'installer' || spec.category === 'portable_zip'
+);
 
 function detectVisitorOs(): 'windows' | 'macos' | 'linux' | null {
   if (typeof navigator === 'undefined') return null;
@@ -511,9 +530,12 @@ interface VerifiedArtifactCardItem {
   version: string;
   releaseDate: string;
   slot: string;
+  category: ReleaseCategory;
   os: 'windows' | 'macos' | 'linux';
+  arch: ReleaseArch;
   label: string;
   formatBadge: string;
+  installGuide: string;
   fileName: string;
   sha256: string;
   sizeBytes: number;
@@ -525,7 +547,7 @@ function collectVerifiedReleaseArtifacts(rel: SoftwareReleaseRecord): VerifiedAr
   const seenSlots = new Set<string>();
   const rDate = formatReleaseDate(rel.release_date || rel.updated_at || rel.created_at);
 
-  for (const spec of DESKTOP_SLOT_SPECS) {
+  for (const spec of DESKTOP_BINARY_SLOT_SPECS) {
     const art = rel.artifacts?.[spec.slot];
     if (art && art.available && art.enabled !== false && art.file_name && art.size_bytes > 0) {
       seenSlots.add(spec.slot);
@@ -534,9 +556,12 @@ function collectVerifiedReleaseArtifacts(rel: SoftwareReleaseRecord): VerifiedAr
         version: rel.version,
         releaseDate: rDate,
         slot: spec.slot,
-        os: spec.os,
+        category: spec.category,
+        os: spec.os as 'windows' | 'macos' | 'linux',
+        arch: spec.arch,
         label: spec.label,
-        formatBadge: spec.formatBadge,
+        formatBadge: spec.format,
+        installGuide: spec.installGuide,
         fileName: art.file_name,
         sha256: art.sha256,
         sizeBytes: art.size_bytes,
@@ -551,9 +576,12 @@ function collectVerifiedReleaseArtifacts(rel: SoftwareReleaseRecord): VerifiedAr
       version: rel.version,
       releaseDate: rDate,
       slot: 'setup',
+      category: 'installer',
       os: 'windows',
-      label: 'Windows Setup Installer',
-      formatBadge: rel.setup_file_name.toLowerCase().endsWith('.msi') ? '.msi' : '.exe',
+      arch: 'x64',
+      label: 'Windows Installer (x64)',
+      formatBadge: rel.setup_file_name.toLowerCase().endsWith('.msi') ? '.msi' : 'NSIS .exe',
+      installGuide: 'Double-click the .exe installer, follow the setup wizard, and launch AJK CodeDoctor AI.',
       fileName: rel.setup_file_name,
       sha256: rel.setup_sha256,
       sizeBytes: rel.setup_size_bytes,
@@ -567,9 +595,12 @@ function collectVerifiedReleaseArtifacts(rel: SoftwareReleaseRecord): VerifiedAr
       version: rel.version,
       releaseDate: rDate,
       slot: 'portable',
+      category: 'portable_zip',
       os: 'windows',
-      label: 'Windows Portable Archive',
-      formatBadge: rel.portable_file_name.toLowerCase().endsWith('.exe') ? '.exe' : '.zip',
+      arch: 'x64',
+      label: 'Windows Portable Package (x64)',
+      formatBadge: rel.portable_file_name.toLowerCase().endsWith('.exe') ? 'Portable .exe' : 'Portable .zip',
+      installGuide: 'Extract the ZIP folder (keeping resources/ intact) and run AJK CodeDoctor AI.exe.',
       fileName: rel.portable_file_name,
       sha256: rel.portable_sha256,
       sizeBytes: rel.portable_size_bytes,
@@ -593,6 +624,7 @@ export function PublicDownloadsSection({
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [activeDownloadKey, setActiveDownloadKey] = useState<string | null>(null);
   const [selectedOs, setSelectedOs] = useState<DesktopOsFilter>('all');
+  const [selectedArch, setSelectedArch] = useState<DesktopArchFilter>('all');
   const visitorOs = useMemo(() => detectVisitorOs(), []);
 
   useEffect(() => {
@@ -634,17 +666,39 @@ export function PublicDownloadsSection({
     }
   };
 
+  const handleStaticArchiveDownload = async (kind: 'php-cli' | 'source-code') => {
+    setDownloadError(null);
+    setActiveDownloadKey(kind);
+    try {
+      if (kind === 'php-cli') {
+        await downloadDedicatedCliPackage();
+      } else {
+        await downloadDeveloperSourcePackage();
+      }
+    } catch (err: unknown) {
+      setDownloadError(err instanceof Error ? err.message : 'Download failed.');
+    } finally {
+      setActiveDownloadKey((prev) => (prev === kind ? null : prev));
+    }
+  };
+
   const allVerifiedItems = useMemo(
     () => releases.flatMap((rel) => collectVerifiedReleaseArtifacts(rel)),
     [releases]
   );
 
+  const filterArtifact = (item: VerifiedArtifactCardItem) => {
+    if (selectedOs !== 'all' && item.os !== selectedOs) return false;
+    if (selectedArch !== 'all' && item.arch !== selectedArch && item.arch !== 'universal') return false;
+    return true;
+  };
+
   const osCounts = useMemo(
     () => ({
       all: allVerifiedItems.length,
       windows: allVerifiedItems.filter((i) => i.os === 'windows').length,
-      macos: allVerifiedItems.filter((i) => i.os === 'macos').length,
       linux: allVerifiedItems.filter((i) => i.os === 'linux').length,
+      macos: allVerifiedItems.filter((i) => i.os === 'macos').length,
     }),
     [allVerifiedItems]
   );
@@ -656,6 +710,63 @@ export function PublicDownloadsSection({
       </section>
     );
   }
+
+  const renderArtifactCard = (rel: SoftwareReleaseRecord, item: VerifiedArtifactCardItem) => {
+    const dlKey = `${rel.id}-${item.slot}`;
+    const isBusy = activeDownloadKey === dlKey;
+    return (
+      <div
+        key={dlKey}
+        className="p-4 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 flex flex-col justify-between"
+      >
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+              <Laptop className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+              {item.label}
+            </span>
+            <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400 shrink-0">
+              {item.formatBadge}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            <span>Size: {formatFileSize(item.sizeBytes)}</span>
+            <span>{item.arch.toUpperCase()} · {item.releaseDate}</span>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            {item.installGuide}
+          </p>
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-400">
+            <span className="truncate" title={item.sha256}>
+              SHA-256: {item.sha256}
+            </span>
+            <button
+              type="button"
+              onClick={() => void copyText(dlKey, item.sha256)}
+              aria-label={`Copy ${item.fileName} SHA-256`}
+              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+            >
+              {copiedKey === dlKey ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void handleArtifactDownload(rel, item)}
+          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer w-full justify-center"
+        >
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{isBusy ? 'Preparing download...' : `Download ${item.fileName}`}</span>
+        </button>
+      </div>
+    );
+  };
 
   return (
     <section className="space-y-6">
@@ -674,305 +785,325 @@ export function PublicDownloadsSection({
         </div>
       )}
 
-      {/* 1. Official Desktop Software Downloads Section */}
-      <div className="space-y-4">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-            <div className="space-y-1.5 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-2">
-                <Monitor className="w-5 h-5 text-blue-700 dark:text-blue-400" />
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                  1. AJK CodeDoctor AI Desktop Application
-                </h2>
-                {visitorOs && (
-                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
+      {/* OS & Architecture Filter Bar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <Monitor className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+              <span>Software Distribution Center</span>
+              {visitorOs && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
                     Detected OS: {visitorOs === 'macos' ? 'macOS' : visitorOs === 'windows' ? 'Windows' : 'Linux'}
                   </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Install the standalone AJK CodeDoctor AI desktop application for offline &amp; cloud-synced source code analysis, Laravel diagnostics, SSRF-guarded website SEO/TLS auditing, and multi-format report exports. Only verified installers actually built and hosted on this server appear as active downloads.
-              </p>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{releases.length} published desktop release{releases.length === 1 ? '' : 's'}</span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
-              <a
-                href="/release-notes"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate('/release-notes');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              Verified Desktop Releases, Portable Archives, CLI Engine &amp; Source
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Every package category is separated below. Desktop installers and portable ZIPs only appear once their compiled binary artifact has been uploaded and SHA-256 verified on this server.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+            <a
+              href="/release-notes"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/release-notes');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Release Notes
+            </a>
+            <a
+              href="/changelog"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/changelog');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+            >
+              Changelog
+            </a>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800">
+            {([
+              ['all', `All OS (${osCounts.all})`],
+              ['windows', `Windows (${osCounts.windows})`],
+              ['linux', `Linux (${osCounts.linux})`],
+              ['macos', `macOS (${osCounts.macos})`],
+            ] as [DesktopOsFilter, string][]).map(([osKey, label]) => (
+              <button
+                key={osKey}
+                type="button"
+                onClick={() => setSelectedOs(osKey)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  selectedOs === osKey
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                Release Notes
-              </a>
-              <a
-                href="/changelog"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate('/changelog');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-              >
-                Changelog
-              </a>
-            </div>
+                {label}
+              </button>
+            ))}
           </div>
 
-          {/* Operating System Selector */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800">
-              {([
-                ['all', `All Verified (${osCounts.all})`],
-                ['windows', `Windows (${osCounts.windows})`],
-                ['macos', `macOS (${osCounts.macos})`],
-                ['linux', `Linux (${osCounts.linux})`],
-              ] as [DesktopOsFilter, string][]).map(([osKey, label]) => (
-                <button
-                  key={osKey}
-                  type="button"
-                  onClick={() => setSelectedOs(osKey)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors ${
-                    selectedOs === osKey
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {releases.length} published desktop release{releases.length === 1 ? '' : 's'}
-            </span>
-          </div>
-
-          {loading ? (
-            <div className="h-36 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 animate-pulse" />
-          ) : releases.length === 0 ? (
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-xs text-slate-600 dark:text-slate-400">
-              No desktop releases are currently published in the server catalog. Use the verified PHP CLI bundle below or publish a binary release from the Admin Dashboard.
-            </div>
-          ) : (
-            <div className="space-y-5">
-              {releases.map((rel) => {
-                const verifiedItems = collectVerifiedReleaseArtifacts(rel);
-                const visibleItems =
-                  selectedOs === 'all' ? verifiedItems : verifiedItems.filter((item) => item.os === selectedOs);
-                const unbuiltOsList = (['windows', 'macos', 'linux'] as const).filter(
-                  (osKey) =>
-                    (selectedOs === 'all' || selectedOs === osKey) &&
-                    !verifiedItems.some((item) => item.os === osKey)
-                );
-
-                return (
-                  <div
-                    key={rel.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-5 space-y-4"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                          <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">v{rel.version}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>Released {formatReleaseDate(rel.release_date || rel.updated_at || rel.created_at)}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{rel.channel}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{rel.architecture}</span>
-                          {rel.is_latest && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-semibold text-emerald-700 dark:text-emerald-400">Latest Verified</span>
-                            </>
-                          )}
-                        </div>
-                        <h3 className="font-display text-base font-bold text-slate-900 dark:text-white mt-1">
-                          {rel.title}
-                        </h3>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          Requirements: {rel.min_os}
-                        </p>
-                      </div>
-                      <div className="text-xs text-slate-600 dark:text-slate-400">
-                        Access:{' '}
-                        <span className="font-medium text-slate-900 dark:text-white">
-                          {rel.access_level === 'public'
-                            ? 'Public Direct Download'
-                            : rel.access_level === 'login'
-                              ? 'Signed-in Account Required'
-                              : `Paid Subscription Required${rel.min_plan_slug ? ` (${rel.min_plan_slug})` : ''}`}
-                        </span>
-                      </div>
-                    </div>
-
-                    {rel.notes && (
-                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                        {rel.notes}
-                      </p>
-                    )}
-
-                    {visibleItems.length > 0 ? (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-                        {visibleItems.map((item) => {
-                          const dlKey = `${rel.id}-${item.slot}`;
-                          const isBusy = activeDownloadKey === dlKey;
-                          return (
-                            <div
-                              key={item.slot}
-                              className="p-4 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 flex flex-col justify-between"
-                            >
-                              <div className="space-y-1.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                                    <Laptop className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                                    {item.label}
-                                  </span>
-                                  <span className="text-[11px] font-mono font-semibold text-blue-700 dark:text-blue-400">
-                                    {item.formatBadge}
-                                  </span>
-                                </div>
-                                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                  <span>Size: {formatFileSize(item.sizeBytes)}</span>
-                                  <span>{item.releaseDate}</span>
-                                </div>
-                                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                                  <span className="truncate" title={item.sha256}>
-                                    SHA-256: {item.sha256}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => void copyText(dlKey, item.sha256)}
-                                    aria-label={`Copy ${item.fileName} SHA-256`}
-                                    className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
-                                  >
-                                    {copiedKey === dlKey ? (
-                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="w-3.5 h-3.5" />
-                                    )}
-                                  </button>
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleArtifactDownload(rel, item)}
-                                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer w-full justify-center"
-                              >
-                                <Download className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">{isBusy ? 'Preparing download...' : `Download ${item.fileName}`}</span>
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-400">
-                        No verified installer binary is built or enabled on this server for the selected operating system filter. Select another OS tab or download the cross-platform PHP CLI bundle below.
-                      </div>
-                    )}
-
-                    {unbuiltOsList.length > 0 && (
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                        Platform build status:{' '}
-                        {unbuiltOsList.map((osKey, idx) => (
-                          <span key={osKey}>
-                            {idx > 0 ? ' · ' : ''}
-                            <strong className="text-slate-700 dark:text-slate-300">
-                              {osKey === 'windows' ? 'Windows (.exe/.msi)' : osKey === 'macos' ? 'macOS (.dmg/.pkg)' : 'Linux (.AppImage/.deb)'}
-                            </strong>
-                            : not built on this host
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Installation Instructions Matched to Operating System */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-semibold text-slate-900 dark:text-white">Linux Install Guide (.AppImage / .deb)</div>
-              <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                For <code className="font-mono">.AppImage</code>: run <code className="font-mono">chmod +x AJK-CodeDoctor-AI-*.AppImage &amp;&amp; ./AJK-CodeDoctor-AI-*.AppImage</code>. For Ubuntu/Debian <code className="font-mono">.deb</code>: run <code className="font-mono">sudo apt install ./AJK-CodeDoctor-AI-*.deb</code>.
-              </p>
-            </div>
-            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-semibold text-slate-900 dark:text-white">Windows Install Guide (.exe / .msi)</div>
-              <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                When uploaded by an administrator, verify the SHA-256 digest in PowerShell with <code className="font-mono">Get-FileHash</code>, then run the Setup wizard or MSI package on Windows 10/11 (x64).
-              </p>
-            </div>
-            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-semibold text-slate-900 dark:text-white">macOS Install Guide (.dmg / .pkg)</div>
-              <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                When uploaded by an administrator, verify the SHA-256 digest with <code className="font-mono">shasum -a 256</code>, open the <code className="font-mono">.dmg</code>, and drag AJK CodeDoctor AI into Applications.
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800">
+            {([
+              ['all', 'All Arch'],
+              ['x64', 'x64'],
+              ['arm64', 'ARM64'],
+              ['universal', 'Universal'],
+            ] as [DesktopArchFilter, string][]).map(([archKey, label]) => (
+              <button
+                key={archKey}
+                type="button"
+                onClick={() => setSelectedArch(archKey)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  selectedArch === archKey
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
 
-      {/* 2. Cross-Platform Verified PHP Bundle & Live Checksums */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-          <h2 className="font-display text-lg font-semibold">2. PHP 8.2+ CLI Source Code Archive (Not a Windows Installer)</h2>
-          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Contains the PHP source code, CLI runner (<code className="font-mono">cli.php</code>), and standalone PHP dashboard (<code className="font-mono">website/</code>). Requires PHP 8.2+ locally; this archive is separate from the installable Windows Desktop <code className="font-mono">.exe</code> / ZIP packages above.
+      {/* Category 1: Desktop Installers */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+            1. Desktop Installers
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+            Native installation packages: Windows NSIS <code className="font-mono">.exe</code> &amp; <code className="font-mono">.msi</code>, Linux <code className="font-mono">.AppImage</code>, <code className="font-mono">.deb</code>, <code className="font-mono">.rpm</code>, and macOS <code className="font-mono">.dmg</code> &amp; <code className="font-mono">.pkg</code> (Intel &amp; Apple Silicon).
           </p>
+        </div>
+
+        {loading ? (
+          <div className="h-28 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 animate-pulse" />
+        ) : releases.length === 0 ? (
+          <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
+            No desktop releases are currently published on this server. Administrators can publish installers in Admin &rarr; Releases or via the automated GitHub Actions build workflow.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {releases.map((rel) => {
+              const allRelItems = collectVerifiedReleaseArtifacts(rel);
+              const installers = allRelItems.filter((i) => i.category === 'installer' && filterArtifact(i));
+              const unbuiltOsList = (['windows', 'linux', 'macos'] as const).filter(
+                (osKey) =>
+                  (selectedOs === 'all' || selectedOs === osKey) &&
+                  !allRelItems.some((i) => i.category === 'installer' && i.os === osKey)
+              );
+
+              return (
+                <div key={`inst-${rel.id}`} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
+                      <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">v{rel.version}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-medium text-slate-900 dark:text-white">{rel.title}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatReleaseDate(rel.release_date || rel.updated_at || rel.created_at)}</span>
+                      {rel.is_latest && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">Latest</span>
+                        </>
+                      )}
+                    </div>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {rel.access_level === 'public'
+                        ? 'Public Download'
+                        : rel.access_level === 'login'
+                          ? 'Signed-in Account Required'
+                          : `Paid Plan Required${rel.min_plan_slug ? ` (${rel.min_plan_slug})` : ''}`}
+                    </span>
+                  </div>
+
+                  {installers.length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {installers.map((item) => renderArtifactCard(rel, item))}
+                    </div>
+                  ) : (
+                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
+                      No native installer binary is currently built or enabled on this server for the selected OS/architecture filter.
+                    </div>
+                  )}
+
+                  {unbuiltOsList.length > 0 && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Unbuilt / unavailable on this host:{' '}
+                      {unbuiltOsList.map((osKey, idx) => (
+                        <span key={osKey}>
+                          {idx > 0 ? ' · ' : ''}
+                          {osKey === 'windows' ? 'Windows (.exe/.msi)' : osKey === 'linux' ? 'Linux (.AppImage/.deb/.rpm)' : 'macOS (.dmg/.pkg)'}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Category 2: Desktop Portable ZIP Packages */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+            2. Desktop Portable ZIP &amp; Archive Packages
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+            Self-contained runnable desktop application distributions containing the compiled Electron runtime (<code className="font-mono">resources/app.asar</code>, binary executable, and OS README). Completely separate from PHP CLI and developer source archives.
+          </p>
+        </div>
+
+        {loading ? (
+          <div className="h-24 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 animate-pulse" />
+        ) : (
+          <div className="space-y-4">
+            {releases.length === 0 ? (
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
+                No portable desktop ZIP packages are currently published on this server.
+              </div>
+            ) : (
+              releases.map((rel) => {
+                const portables = collectVerifiedReleaseArtifacts(rel).filter(
+                  (i) => i.category === 'portable_zip' && filterArtifact(i)
+                );
+                return (
+                  <div key={`port-${rel.id}`} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">v{rel.version}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>Portable Electron Packages</span>
+                    </div>
+                    {portables.length > 0 ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {portables.map((item) => renderArtifactCard(rel, item))}
+                      </div>
+                    ) : (
+                      <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
+                        No portable desktop ZIP is currently published for the selected OS/architecture filter on v{rel.version}.
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Categories 3 & 4: PHP 8.2+ CLI Engine Package & Developer Source Code Package */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 flex flex-col justify-between">
+          <div className="space-y-2.5">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              3. PHP 8.2+ CLI Engine Package
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Dedicated server-side &amp; command-line PHP diagnostic bundle containing <code className="font-mono">cli.php</code>, scanners, <code className="font-mono">composer.json</code>, <code className="font-mono">composer.lock</code>, <code className="font-mono">INSTALL_PHP_CLI.md</code>, and the standalone PHP web dashboard. Requires PHP 8.2+ (not a Windows desktop <code className="font-mono">.exe</code>).
+            </p>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+              cd AJK-CodeDoctor-AI &amp;&amp; composer install &amp;&amp; php cli.php scan /path/to/project
+            </div>
+          </div>
           <button
             type="button"
-            onClick={() => void downloadPhpReleasePackage()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+            disabled={activeDownloadKey === 'php-cli'}
+            onClick={() => void handleStaticArchiveDownload('php-cli')}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer"
           >
-            <Download className="w-4 h-4" />
-            Download AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip
+            <Download className="w-4 h-4 shrink-0" />
+            {activeDownloadKey === 'php-cli'
+              ? 'Packaging PHP CLI...'
+              : 'Download AJK-CodeDoctor-AI-PHP-CLI-0.1.0.zip'}
           </button>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
-          <h2 className="font-display text-lg font-semibold">3. Verified Desktop SHA-256 Checksums</h2>
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            Verify downloaded installers using <code className="font-mono">sha256sum</code> (Linux), <code className="font-mono">shasum -a 256</code> (macOS), or <code className="font-mono">Get-FileHash</code> (Windows):
-          </p>
-          {allVerifiedItems.length === 0 ? (
-            <div className="p-3 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-              No desktop installer binaries are currently active on this server. Checksums appear automatically once verified installers are registered.
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 flex flex-col justify-between">
+          <div className="space-y-2.5">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              4. Developer Source Code Package
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Full reproducible platform source archive (Express API, React/TypeScript frontend, Electron desktop source, PHP CLI, and shared-hosting deployment kit). Automatically strips <code className="font-mono">.env*</code> secrets, <code className="font-mono">node_modules/</code>, compiled artifacts, and local databases.
+            </p>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+              npm ci &amp;&amp; npm run build &amp;&amp; npm start
             </div>
-          ) : (
-            <div className="space-y-2 text-xs font-mono">
-              {allVerifiedItems.slice(0, 6).map((item) => {
-                const cKey = `sum-${item.releaseId}-${item.slot}`;
-                return (
-                  <div
-                    key={cKey}
-                    className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
-                  >
-                    <div className="truncate">
-                      <span className="text-slate-500 block font-sans text-[11px]">
-                        {item.fileName} · v{item.version} · {formatFileSize(item.sizeBytes)}
-                      </span>
-                      {item.sha256}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void copyText(cKey, item.sha256)}
-                      className="shrink-0 p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                      aria-label={`Copy ${item.fileName} SHA-256`}
-                    >
-                      {copiedKey === cKey ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          </div>
+          <button
+            type="button"
+            disabled={activeDownloadKey === 'source-code'}
+            onClick={() => void handleStaticArchiveDownload('source-code')}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 rounded-lg cursor-pointer"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            {activeDownloadKey === 'source-code'
+              ? 'Packaging Source Archive...'
+              : 'Download AJK-CodeDoctor-AI-Developer-Source-0.1.0.zip'}
+          </button>
         </div>
+      </div>
+
+      {/* Verified Desktop SHA-256 Checksums */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
+        <h2 className="font-display text-lg font-semibold">Verified Desktop SHA-256 Checksums</h2>
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Verify downloaded desktop installers and portable archives using{' '}
+          <code className="font-mono">Get-FileHash</code> (Windows PowerShell),{' '}
+          <code className="font-mono">sha256sum</code> (Linux), or <code className="font-mono">shasum -a 256</code> (macOS):
+        </p>
+        {allVerifiedItems.length === 0 ? (
+          <div className="p-3 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+            No desktop binaries are currently active on this server. Checksums appear automatically once verified installers or portable ZIPs are registered.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs font-mono">
+            {allVerifiedItems.slice(0, 12).map((item) => {
+              const cKey = `sum-${item.releaseId}-${item.slot}`;
+              return (
+                <div
+                  key={cKey}
+                  className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                >
+                  <div className="truncate">
+                    <span className="text-slate-500 block font-sans text-[11px] tabular-nums">
+                      {item.fileName} · v{item.version} · {formatFileSize(item.sizeBytes)}
+                    </span>
+                    {item.sha256}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(cKey, item.sha256)}
+                    className="shrink-0 p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                    aria-label={`Copy ${item.fileName} SHA-256`}
+                  >
+                    {copiedKey === cKey ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {effectiveRepo && cloneSnippet && (

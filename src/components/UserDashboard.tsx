@@ -10,6 +10,7 @@ import {
   Check,
   Copy,
   CreditCard,
+  Download,
   ExternalLink,
   Globe,
   KeyRound,
@@ -33,6 +34,8 @@ import {
   desktopLoginApiKey,
   desktopLoginSaas,
   desktopSetApiBaseUrl,
+  downloadOsReleaseBinary,
+  fetchAccountDownloads,
   fetchAccountOverview,
   fetchSaasProfile,
   fetchUserApiKeys,
@@ -47,6 +50,7 @@ import {
   updateOwnProfile,
 } from '../api';
 import type {
+  AccountDownloadsResponse,
   AccountOverviewResponse,
   ApiKeyRecord,
   BinanceCheckoutOrder,
@@ -73,7 +77,7 @@ interface UserDashboardProps {
   onOpenAffiliate?: () => void;
 }
 
-type DashboardSubTab = 'overview' | 'websites' | 'wallet' | 'checkout' | 'billing' | 'profile';
+type DashboardSubTab = 'overview' | 'downloads' | 'websites' | 'wallet' | 'checkout' | 'billing' | 'profile';
 
 function QuotaMeter({
   label,
@@ -133,6 +137,8 @@ export function UserDashboard({
   const desktopMode = isDesktopRuntime();
   const [subTab, setSubTab] = useState<DashboardSubTab>(preselectedPlanId ? 'checkout' : 'overview');
   const [overview, setOverview] = useState<AccountOverviewResponse | null>(null);
+  const [accountDownloads, setAccountDownloads] = useState<AccountDownloadsResponse | null>(null);
+  const [downloadingSlotKey, setDownloadingSlotKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -189,12 +195,14 @@ export function UserDashboard({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [data, keysRes] = await Promise.all([
+      const [data, keysRes, dlRes] = await Promise.all([
         fetchAccountOverview(),
         fetchUserApiKeys().catch(() => ({ api_keys: [] as ApiKeyRecord[] })),
+        fetchAccountDownloads().catch(() => null),
       ]);
       setOverview(data);
       setApiKeys(keysRes.api_keys || []);
+      setAccountDownloads(dlRes);
       setProfileName(data.entitlements.user.full_name || signedInUser.full_name);
       onEntitlementsUpdated(data.entitlements);
       if (data.available_plans.length > 0 && !selectedPlanId) {
@@ -622,6 +630,7 @@ export function UserDashboard({
       <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-fit">
         {[
           { id: 'overview', label: 'Overview & Quotas' },
+          { id: 'downloads', label: 'Packages & Downloads' },
           { id: 'websites', label: 'Websites & SEO Intel' },
           { id: 'wallet', label: 'Wallet & Gateways' },
           { id: 'checkout', label: 'Plans & Checkout' },
@@ -632,7 +641,7 @@ export function UserDashboard({
             key={t.id}
             type="button"
             onClick={() => setSubTab(t.id as DashboardSubTab)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               subTab === t.id
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -728,7 +737,7 @@ export function UserDashboard({
                   <div>
                     <dt className="text-slate-500 dark:text-slate-400">Term Expiry</dt>
                     <dd className="font-semibold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                      {sub?.expires_at ? sub.expires_at.slice(0, 10) : 'No Expiry'}
+                      {sub ? (sub.expires_at ? sub.expires_at.slice(0, 10) : 'Lifetime (No Expiry)') : 'No Expiry'}
                     </dd>
                   </div>
                 </dl>
@@ -928,6 +937,184 @@ export function UserDashboard({
         </div>
       )}
 
+      {/* SUBTAB: PACKAGES & AUTHORIZED DOWNLOADS */}
+      {subTab === 'downloads' && (
+        <div className="space-y-6 text-xs">
+          {!accountDownloads ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-slate-500">
+              Loading your software package entitlements...
+            </div>
+          ) : (
+            <>
+              <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                      Software Entitlement &amp; Download Eligibility
+                    </h2>
+                    <div className="text-slate-500 dark:text-slate-400 mt-1">
+                      <span>Plan: <strong className="text-slate-900 dark:text-white">{accountDownloads.plan.name}</strong></span>
+                      <span aria-hidden="true"> · </span>
+                      <span>{accountDownloads.plan.purchase_kind === 'one_time' ? 'One-Time License' : 'Subscription'}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>Payment: {accountDownloads.payment_verified ? 'Verified' : 'Free / Unverified'}</span>
+                      {accountDownloads.download_access_override !== 'default' && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className={accountDownloads.download_access_override === 'granted' ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-700 dark:text-red-400 font-semibold'}>
+                            Admin Override: {accountDownloads.download_access_override}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPublicRoute('/download')}
+                    className="px-3.5 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Open Public Download Center
+                  </button>
+                </div>
+
+                <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <div>
+                    <dt className="text-slate-500 dark:text-slate-400">Package Access</dt>
+                    <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {accountDownloads.plan.download_access_enabled ? 'Enabled' : 'Disabled'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500 dark:text-slate-400">Eligible Platforms</dt>
+                    <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {accountDownloads.plan.allowed_platforms.includes('*')
+                        ? 'All Platforms'
+                        : accountDownloads.plan.allowed_platforms.join(', ') || 'None'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500 dark:text-slate-400">Version Cap</dt>
+                    <dd className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {accountDownloads.plan.max_release_version ? `v${accountDownloads.plan.max_release_version}` : 'All versions'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500 dark:text-slate-400">Expiry</dt>
+                    <dd className="font-semibold tabular-nums text-slate-900 dark:text-white mt-0.5">
+                      {accountDownloads.expires_at ? accountDownloads.expires_at.slice(0, 10) : 'Lifetime / No Expiry'}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
+              {accountDownloads.releases.length === 0 ? (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-slate-500">
+                  No published desktop software releases are currently hosted on this server.
+                </div>
+              ) : (
+                accountDownloads.releases.map((rel) => (
+                  <section
+                    key={rel.id}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+                  >
+                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                          {rel.title}
+                        </span>
+                        <span className="font-mono text-blue-700 dark:text-blue-400 ml-2">v{rel.version}</span>
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 tabular-nums">
+                        {rel.release_date?.slice(0, 10)} · {rel.channel} · Access: {rel.access_level}
+                      </div>
+                    </div>
+
+                    {rel.slots.length === 0 ? (
+                      <div className="p-5 text-slate-500">
+                        No compiled binary artifacts attached to v{rel.version} yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-500">
+                              <th className="py-2.5 px-4">Package</th>
+                              <th className="py-2.5 px-4">OS / Arch</th>
+                              <th className="py-2.5 px-4 text-right">Size</th>
+                              <th className="py-2.5 px-4">Eligibility</th>
+                              <th className="py-2.5 px-4 text-right">Download</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                            {rel.slots.map((s) => {
+                              const dlKey = `${rel.id}-${s.slot}`;
+                              return (
+                                <tr key={s.slot}>
+                                  <td className="py-2.5 px-4">
+                                    <div className="font-medium text-slate-900 dark:text-white">{s.label}</div>
+                                    <div className="font-mono text-[11px] text-slate-500">{s.file_name}</div>
+                                  </td>
+                                  <td className="py-2.5 px-4">
+                                    {s.os} · {s.arch.toUpperCase()}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right tabular-nums">
+                                    {formatFileSize(s.size_bytes)}
+                                  </td>
+                                  <td className="py-2.5 px-4">
+                                    {s.allowed ? (
+                                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">Unlocked</span>
+                                    ) : (
+                                      <span className="text-red-700 dark:text-red-400">
+                                        {s.reason || 'Upgrade or verification required'}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right">
+                                    {s.allowed && s.available ? (
+                                      <button
+                                        type="button"
+                                        disabled={downloadingSlotKey === dlKey}
+                                        onClick={async () => {
+                                          setDownloadingSlotKey(dlKey);
+                                          setErrorMsg(null);
+                                          try {
+                                            await downloadOsReleaseBinary(rel.id, s.slot, s.file_name);
+                                          } catch (err: unknown) {
+                                            setErrorMsg(err instanceof Error ? err.message : 'Download denied.');
+                                          } finally {
+                                            setDownloadingSlotKey(null);
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer whitespace-nowrap"
+                                      >
+                                        <Download className="w-3.5 h-3.5" />
+                                        {downloadingSlotKey === dlKey ? 'Downloading...' : 'Download'}
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setSubTab('checkout')}
+                                        className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                                      >
+                                        Upgrade Plan
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                ))
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* SUBTAB 2: PLANS & CHECKOUT */}
       {subTab === 'checkout' && overview && (
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
@@ -1015,7 +1202,7 @@ export function UserDashboard({
               >
                 {overview.durations.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.label} ({d.months} mo)
+                    {d.months === 0 ? `${d.label} (Lifetime)` : `${d.label} (${d.months} mo)`}
                   </option>
                 ))}
               </select>

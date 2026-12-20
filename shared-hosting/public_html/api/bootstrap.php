@@ -816,8 +816,12 @@ function ajk_user_entitlements(string $userId): array
         [$userId]
     );
     $activePlanId = null;
-    if ($sub && in_array($sub['status'], ['active', 'trialing'], true)) {
-        if (empty($sub['expires_at']) || strtotime((string) $sub['expires_at']) > time()) {
+    if ($sub && in_array($sub['status'], ['active', 'trialing', 'trial'], true)) {
+        if (!empty($sub['expires_at']) && strtotime((string) $sub['expires_at']) <= time()) {
+            $now = ajk_now();
+            ajk_exec("UPDATE subscriptions SET status = 'expired', updated_at = ? WHERE id = ?", [$now, (string) $sub['id']]);
+            $sub['status'] = 'expired';
+        } else {
             $activePlanId = (string) $sub['plan_id'];
         }
     }
@@ -825,8 +829,29 @@ function ajk_user_entitlements(string $userId): array
         ? ajk_query_one('SELECT * FROM plans WHERE id = ? LIMIT 1', [$activePlanId])
         : ajk_query_one('SELECT * FROM plans WHERE is_free = 1 ORDER BY sort_order ASC LIMIT 1');
     if (!$plan) {
-        $plan = ['id' => 'plan_free', 'slug' => 'free', 'name' => 'Free', 'is_free' => 1];
+        $plan = [
+            'id' => 'plan_free',
+            'slug' => 'free',
+            'name' => 'Free',
+            'is_free' => 1,
+            'purchase_kind' => 'subscription',
+            'allowed_platforms_json' => '["*"]',
+            'download_access_enabled' => 1,
+            'max_release_version' => '',
+            'sort_order' => 1,
+        ];
     }
+
+    $ovRaw = json_decode((string) ($user['quota_overrides_json'] ?? '{}'), true);
+    $ovrStr = is_array($ovRaw) ? (string) ($ovRaw['download_access_override'] ?? 'default') : 'default';
+    $dlOverride = in_array($ovrStr, ['granted', 'revoked'], true) ? $ovrStr : 'default';
+    $user['download_access_override'] = $dlOverride;
+
+    $allowedPlatRaw = json_decode((string) ($plan['allowed_platforms_json'] ?? '["*"]'), true);
+    $allowedPlatforms = (is_array($allowedPlatRaw) && count($allowedPlatRaw) > 0) ? array_values(array_map('strval', $allowedPlatRaw)) : ['*'];
+    $purchaseKind = (($plan['purchase_kind'] ?? 'subscription') === 'one_time') ? 'one_time' : 'subscription';
+    $dlAccessEnabled = !array_key_exists('download_access_enabled', $plan) || !empty($plan['download_access_enabled']);
+    $maxRelVer = trim((string) ($plan['max_release_version'] ?? ''));
 
     $features = ajk_query_all('SELECT feature_key, value_type, value_text FROM plan_features WHERE plan_id = ?', [(string) $plan['id']]);
     $featMap = [];
@@ -857,6 +882,7 @@ function ajk_user_entitlements(string $userId): array
     $maxZipBytes = $readNum(['max_zip_size_mb', 'max_zip_mb'], 50, 1024 * 1024);
     $maxFileBytes = $readNum(['max_file_size_kb', 'max_file_kb'], 2048, 1024);
     $maxStorageBytes = $readNum(['max_storage_mb'], 500, 1024 * 1024);
+    $dlAccessAllowed = $dlOverride === 'revoked' ? false : ($dlOverride === 'granted' ? true : $dlAccessEnabled);
 
     return [
         'user' => $user,
@@ -865,6 +891,11 @@ function ajk_user_entitlements(string $userId): array
             'slug' => (string) $plan['slug'],
             'name' => (string) $plan['name'],
             'is_free' => $isFree,
+            'purchase_kind' => $purchaseKind,
+            'allowed_platforms' => $allowedPlatforms,
+            'download_access_enabled' => $dlAccessEnabled,
+            'max_release_version' => $maxRelVer,
+            'sort_order' => (int) ($plan['sort_order'] ?? 0),
         ],
         'subscription' => $sub,
         'account_active' => ($user['status'] ?? '') === 'active',
@@ -884,6 +915,10 @@ function ajk_user_entitlements(string $userId): array
         'max_websites' => $readNum(['max_websites', 'managed_websites_limit', 'max_registered_websites', 'max_seo_projects'], $isFree ? 1 : 10),
         'max_files_per_project' => $readNum(['max_files_per_project'], $isFree ? 500 : 5000),
         'ai_monthly_limit' => $readNum(['ai_monthly_requests', 'ai_monthly_limit'], $isFree ? 0 : 100),
+        'download_access_allowed' => $dlAccessAllowed,
+        'download_access_override' => $dlOverride,
+        'allowed_platforms' => $allowedPlatforms,
+        'max_release_version' => $maxRelVer,
     ];
 }
 
@@ -1270,25 +1305,120 @@ function ajk_installer_mime_type(string $fileName): string
     if (str_ends_with($lower, '.deb')) return 'application/vnd.debian.binary-package';
     if (str_ends_with($lower, '.rpm')) return 'application/x-rpm';
     if (str_ends_with($lower, '.appimage')) return 'application/vnd.appimage';
+    if (str_ends_with($lower, '.tar.gz') || str_ends_with($lower, '.tgz')) return 'application/gzip';
     if (str_ends_with($lower, '.zip')) return 'application/zip';
     return 'application/octet-stream';
+}
+
+/** @return list<array<string, mixed>> */
+function ajk_release_slot_specs(): array
+{
+    return [
+        ['slot' => 'windows_setup', 'label' => 'Windows Installer (x64)', 'category' => 'installer', 'os' => 'windows', 'platformKey' => 'windows', 'arch' => 'x64', 'format' => 'NSIS .exe', 'extensions' => ['.exe']],
+        ['slot' => 'windows_setup_arm64', 'label' => 'Windows Installer (ARM64)', 'category' => 'installer', 'os' => 'windows', 'platformKey' => 'windows', 'arch' => 'arm64', 'format' => 'NSIS .exe', 'extensions' => ['.exe']],
+        ['slot' => 'windows_msi', 'label' => 'Windows Enterprise MSI (x64)', 'category' => 'installer', 'os' => 'windows', 'platformKey' => 'windows', 'arch' => 'x64', 'format' => 'Windows .msi', 'extensions' => ['.msi']],
+        ['slot' => 'windows_portable', 'label' => 'Windows Portable Executable (x64)', 'category' => 'portable_zip', 'os' => 'windows', 'platformKey' => 'windows', 'arch' => 'x64', 'format' => 'Portable .exe / .zip', 'extensions' => ['.exe', '.zip']],
+        ['slot' => 'windows_portable_arm64', 'label' => 'Windows Portable Executable (ARM64)', 'category' => 'portable_zip', 'os' => 'windows', 'platformKey' => 'windows', 'arch' => 'arm64', 'format' => 'Portable .exe / .zip', 'extensions' => ['.exe', '.zip']],
+        ['slot' => 'windows_zip', 'label' => 'Windows Portable ZIP (x64)', 'category' => 'portable_zip', 'os' => 'windows', 'platformKey' => 'windows', 'arch' => 'x64', 'format' => 'Portable .zip', 'extensions' => ['.zip']],
+        ['slot' => 'windows_zip_arm64', 'label' => 'Windows Portable ZIP (ARM64)', 'category' => 'portable_zip', 'os' => 'windows', 'platformKey' => 'windows', 'arch' => 'arm64', 'format' => 'Portable .zip', 'extensions' => ['.zip']],
+        ['slot' => 'linux_appimage', 'label' => 'Linux AppImage (x64)', 'category' => 'installer', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'x64', 'format' => '.AppImage', 'extensions' => ['.appimage']],
+        ['slot' => 'linux_appimage_arm64', 'label' => 'Linux AppImage (ARM64)', 'category' => 'installer', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'arm64', 'format' => '.AppImage', 'extensions' => ['.appimage']],
+        ['slot' => 'linux_deb', 'label' => 'Linux Debian / Ubuntu (x64)', 'category' => 'installer', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'x64', 'format' => '.deb', 'extensions' => ['.deb']],
+        ['slot' => 'linux_deb_arm64', 'label' => 'Linux Debian / Ubuntu (ARM64)', 'category' => 'installer', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'arm64', 'format' => '.deb', 'extensions' => ['.deb']],
+        ['slot' => 'linux_rpm', 'label' => 'Linux Fedora / RHEL (x64)', 'category' => 'installer', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'x64', 'format' => '.rpm', 'extensions' => ['.rpm']],
+        ['slot' => 'linux_zip', 'label' => 'Linux Portable ZIP (x64)', 'category' => 'portable_zip', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'x64', 'format' => 'Portable .zip', 'extensions' => ['.zip']],
+        ['slot' => 'linux_zip_arm64', 'label' => 'Linux Portable ZIP (ARM64)', 'category' => 'portable_zip', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'arm64', 'format' => 'Portable .zip', 'extensions' => ['.zip']],
+        ['slot' => 'linux_tar', 'label' => 'Linux Portable Tarball (x64)', 'category' => 'portable_zip', 'os' => 'linux', 'platformKey' => 'linux', 'arch' => 'x64', 'format' => '.tar.gz', 'extensions' => ['.tar.gz', '.tgz']],
+        ['slot' => 'mac_dmg', 'label' => 'macOS Installer (Intel x64)', 'category' => 'installer', 'os' => 'macos', 'platformKey' => 'macos', 'arch' => 'x64', 'format' => '.dmg', 'extensions' => ['.dmg']],
+        ['slot' => 'mac_dmg_arm64', 'label' => 'macOS Installer (Apple Silicon)', 'category' => 'installer', 'os' => 'macos', 'platformKey' => 'macos', 'arch' => 'arm64', 'format' => '.dmg', 'extensions' => ['.dmg']],
+        ['slot' => 'mac_pkg', 'label' => 'macOS Package Installer (Universal)', 'category' => 'installer', 'os' => 'macos', 'platformKey' => 'macos', 'arch' => 'universal', 'format' => '.pkg', 'extensions' => ['.pkg']],
+        ['slot' => 'mac_zip', 'label' => 'macOS App ZIP (Intel x64)', 'category' => 'portable_zip', 'os' => 'macos', 'platformKey' => 'macos', 'arch' => 'x64', 'format' => '.zip', 'extensions' => ['.zip']],
+        ['slot' => 'mac_zip_arm64', 'label' => 'macOS App ZIP (Apple Silicon)', 'category' => 'portable_zip', 'os' => 'macos', 'platformKey' => 'macos', 'arch' => 'arm64', 'format' => '.zip', 'extensions' => ['.zip']],
+        ['slot' => 'php_cli_zip', 'label' => 'PHP 8.2+ Standalone CLI Engine', 'category' => 'php_cli', 'os' => 'php', 'platformKey' => 'php_cli', 'arch' => 'any', 'format' => 'CLI .zip', 'extensions' => ['.zip']],
+        ['slot' => 'source_code_zip', 'label' => 'Full Developer Source Code Archive', 'category' => 'developer_source', 'os' => 'source', 'platformKey' => 'source_code', 'arch' => 'any', 'format' => 'Source .zip', 'extensions' => ['.zip']],
+    ];
 }
 
 /** @return array<string, list<string>> */
 function ajk_release_slot_extensions(): array
 {
-    return [
-        'windows_setup' => ['.exe'],
-        'windows_msi' => ['.msi'],
-        'windows_portable' => ['.exe', '.zip'],
-        'windows_zip' => ['.zip'],
-        'linux_appimage' => ['.appimage'],
-        'linux_deb' => ['.deb'],
-        'linux_rpm' => ['.rpm'],
-        'mac_dmg' => ['.dmg'],
-        'mac_pkg' => ['.pkg'],
-        'mac_zip' => ['.zip'],
-    ];
+    $map = [];
+    foreach (ajk_release_slot_specs() as $s) {
+        $map[(string) $s['slot']] = (array) $s['extensions'];
+    }
+    return $map;
+}
+
+function ajk_release_slot_platform(string $slot): string
+{
+    $norm = strtolower(trim($slot));
+    foreach (ajk_release_slot_specs() as $s) {
+        if ($s['slot'] === $norm) return (string) $s['platformKey'];
+    }
+    if ($norm === 'setup' || $norm === 'portable' || str_starts_with($norm, 'windows')) return 'windows';
+    if (str_starts_with($norm, 'linux')) return 'linux';
+    if (str_starts_with($norm, 'mac')) return 'macos';
+    if (str_contains($norm, 'php_cli')) return 'php_cli';
+    return 'source_code';
+}
+
+function ajk_is_desktop_binary_slot(string $slot): bool
+{
+    $norm = strtolower(trim($slot));
+    return $norm === 'setup' || $norm === 'portable' || str_starts_with($norm, 'windows_') || str_starts_with($norm, 'linux_') || str_starts_with($norm, 'mac_');
+}
+
+function ajk_validate_desktop_zip_file(string $tmpPath): ?string
+{
+    if (!class_exists('ZipArchive')) {
+        return null;
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($tmpPath) !== true) {
+        return 'Invalid or corrupted ZIP archive.';
+    }
+    if ($zip->numFiles === 0) {
+        $zip->close();
+        return 'ZIP archive is empty.';
+    }
+    $hasDesktopMarkers = false;
+    $hasPhpCliMarkers = false;
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $entry = strtolower(str_replace('\\', '/', (string) $zip->getNameIndex($i)));
+        if (
+            str_ends_with($entry, '.exe') ||
+            str_contains($entry, 'resources/app.asar') ||
+            str_contains($entry, 'contents/macos/') ||
+            str_contains($entry, '.app/') ||
+            str_ends_with($entry, '/ajk codedoctor ai') ||
+            str_ends_with($entry, '/ajk-codedoctor-ai') ||
+            str_contains($entry, 'libffmpeg.so') ||
+            str_contains($entry, 'chrome_100_percent.pak') ||
+            str_contains($entry, 'readme-windows.txt') ||
+            str_contains($entry, 'readme-linux.txt') ||
+            str_contains($entry, 'readme-macos.txt')
+        ) {
+            $hasDesktopMarkers = true;
+        }
+        if (
+            $entry === 'cli.php' ||
+            str_ends_with($entry, '/cli.php') ||
+            str_ends_with($entry, '/router.php') ||
+            str_contains($entry, 'app/scanners/') ||
+            str_contains($entry, 'server/saas/') ||
+            $entry === 'package.json'
+        ) {
+            $hasPhpCliMarkers = true;
+        }
+    }
+    $zip->close();
+    if ($hasPhpCliMarkers && !$hasDesktopMarkers) {
+        return 'Uploaded ZIP appears to be a PHP CLI or source code archive rather than a compiled desktop application distribution.';
+    }
+    if (!$hasDesktopMarkers) {
+        return 'Uploaded desktop ZIP does not contain recognizable compiled Electron/desktop runtime files.';
+    }
+    return null;
 }
 
 /** @return array<string, mixed> */
@@ -1373,31 +1503,154 @@ function ajk_release_download_rate_check(): void
     @file_put_contents($bucketFile, json_encode($hits), LOCK_EX);
 }
 
-function ajk_enforce_release_access(array $rel, ?array $user, string $artifactLabel): void
+/** @return array{allowed:bool,status_code:int,error:?string} */
+function ajk_evaluate_release_access(array $rel, ?string $userId, string $slot): array
 {
+    $sys = ajk_system_settings();
+    if (empty($sys['downloads_enabled'])) {
+        return ['allowed' => false, 'status_code' => 403, 'error' => 'Software downloads are disabled by the administrator.'];
+    }
+    $user = $userId ? ajk_query_one('SELECT * FROM users WHERE id = ? LIMIT 1', [$userId]) : null;
+    if ($user) {
+        if (($user['status'] ?? '') !== 'active' || !empty($user['deleted_at'])) {
+            return ['allowed' => false, 'status_code' => 403, 'error' => 'Account is suspended or inactive.'];
+        }
+        $ov = json_decode((string) ($user['quota_overrides_json'] ?? '{}'), true);
+        $ovr = is_array($ov) ? (string) ($ov['download_access_override'] ?? 'default') : 'default';
+        if ($ovr === 'revoked') {
+            return ['allowed' => false, 'status_code' => 403, 'error' => 'Download access has been revoked for this account by an administrator.'];
+        }
+    }
+
     $access = (string) ($rel['access_level'] ?? 'public');
-    $ip = substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64);
     if ($access === 'login' && !$user) {
-        ajk_exec(
-            'INSERT INTO software_download_logs (id, release_id, artifact_type, user_id, ip_address, client_type, os_platform, status, error_message, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)',
-            [ajk_id('dlog'), (string) $rel['id'], $artifactLabel, $ip, 'web', (string) ($rel['os_platform'] ?? 'cross-platform'), 'failed', 'Authentication required', ajk_now()]
-        );
-        ajk_json(['error' => 'Sign in required to download this software release.'], 401);
+        return ['allowed' => false, 'status_code' => 401, 'error' => 'Sign in required to download this software release.'];
     }
     if ($access === 'subscription') {
         if (!$user) {
-            ajk_json(['error' => 'Sign in and active subscription required for this download.'], 401);
+            return ['allowed' => false, 'status_code' => 401, 'error' => 'Sign in and active package purchase required for this download.'];
         }
         $ent = ajk_user_entitlements((string) $user['id']);
+        if (($ent['download_access_override'] ?? 'default') === 'granted') {
+            return ['allowed' => true, 'status_code' => 200, 'error' => null];
+        }
         $plan = (array) ($ent['plan'] ?? []);
-        if (!empty($plan['is_free'])) {
-            ajk_json(['error' => 'An active paid subscription is required to download this release.'], 403);
+        $sub = $ent['subscription'] ?? null;
+        if (!$sub || !in_array((string) ($sub['status'] ?? ''), ['active', 'trialing', 'trial'], true) || !empty($plan['is_free'])) {
+            return ['allowed' => false, 'status_code' => 403, 'error' => 'An active paid package or subscription is required to download this release.'];
+        }
+        if (array_key_exists('download_access_enabled', $plan) && empty($plan['download_access_enabled'])) {
+            return ['allowed' => false, 'status_code' => 403, 'error' => 'Your "' . (string) $plan['name'] . '" package does not include binary downloads.'];
+        }
+        $allowedPlatforms = (array) ($plan['allowed_platforms'] ?? ['*']);
+        $slotPlatform = ajk_release_slot_platform($slot);
+        if (!empty($allowedPlatforms) && !in_array('*', $allowedPlatforms, true) && !in_array($slotPlatform, $allowedPlatforms, true)) {
+            return ['allowed' => false, 'status_code' => 403, 'error' => 'Your "' . (string) $plan['name'] . "\" package does not include {$slotPlatform} downloads."];
+        }
+        $maxVer = trim((string) ($plan['max_release_version'] ?? ''));
+        if ($maxVer !== '' && version_compare(ltrim((string) $rel['version'], 'vV'), ltrim($maxVer, 'vV'), '>')) {
+            return ['allowed' => false, 'status_code' => 403, 'error' => 'Your "' . (string) $plan['name'] . "\" package permits releases up to v{$maxVer}."];
         }
         $minSlug = (string) ($rel['min_plan_slug'] ?? '');
-        if ($minSlug !== '' && ($plan['slug'] ?? '') !== $minSlug && ($plan['slug'] ?? '') === 'starter' && $minSlug === 'business') {
-            ajk_json(['error' => "Minimum plan \"{$minSlug}\" required for this release."], 403);
+        if ($minSlug !== '' && ($plan['slug'] ?? '') !== $minSlug) {
+            $reqPlan = ajk_query_one('SELECT sort_order, name FROM plans WHERE slug = ? LIMIT 1', [$minSlug]);
+            if ($reqPlan && (int) ($plan['sort_order'] ?? 0) < (int) ($reqPlan['sort_order'] ?? 0)) {
+                return ['allowed' => false, 'status_code' => 403, 'error' => 'Minimum package "' . (string) $reqPlan['name'] . '" is required for this release.'];
+            }
         }
     }
+    return ['allowed' => true, 'status_code' => 200, 'error' => null];
+}
+
+function ajk_enforce_release_access(array $rel, ?array $user, string $artifactLabel, string $slot = ''): void
+{
+    $effSlot = $slot !== '' ? $slot : $artifactLabel;
+    $eval = ajk_evaluate_release_access($rel, $user ? (string) $user['id'] : null, $effSlot);
+    if (!$eval['allowed']) {
+        $ip = substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64);
+        ajk_exec(
+            'INSERT INTO software_download_logs (id, release_id, artifact_type, user_id, ip_address, client_type, os_platform, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [ajk_id('dlog'), (string) $rel['id'], $artifactLabel, $user ? (string) $user['id'] : null, $ip, 'web', ajk_release_slot_platform($effSlot), 'failed', (string) ($eval['error'] ?? 'Access denied'), ajk_now()]
+        );
+        ajk_json(['error' => $eval['error'] ?? 'Download access denied.'], (int) $eval['status_code']);
+    }
+}
+
+/** @return array<string, mixed> */
+function ajk_ext_confirm_payment_and_activate(string $paymentId, string $actorId, string $externalRef = ''): array
+{
+    $pay = ajk_query_one('SELECT * FROM payments WHERE id = ? LIMIT 1', [$paymentId]);
+    if (!$pay) {
+        throw new RuntimeException('Payment not found.');
+    }
+    $now = ajk_now();
+    if (($pay['status'] ?? '') === 'succeeded' && !empty($pay['subscription_id'])) {
+        return $pay;
+    }
+
+    $plan = ajk_query_one('SELECT * FROM plans WHERE id = ? LIMIT 1', [(string) $pay['plan_id']]);
+    $dur = ajk_query_one('SELECT * FROM billing_durations WHERE id = ? LIMIT 1', [(string) $pay['duration_id']]);
+    $months = $dur ? max(0, (int) ($dur['months'] ?? 0)) : 1;
+    $isLifetime = !empty($plan['is_free']) || (($plan['purchase_kind'] ?? 'subscription') === 'one_time') || $months <= 0;
+    $exp = $isLifetime ? null : gmdate('Y-m-d\TH:i:s.000\Z', strtotime("+{$months} months"));
+    $autoRenew = (!$isLifetime && $months > 0) ? 1 : 0;
+
+    ajk_exec("UPDATE subscriptions SET status = 'replaced', updated_at = ? WHERE user_id = ? AND status IN ('active','trialing','trial')", [$now, (string) $pay['user_id']]);
+    $subId = ajk_id('sub');
+    ajk_exec(
+        'INSERT INTO subscriptions (id, user_id, plan_id, duration_id, status, started_at, expires_at, auto_renew, cancel_at_period_end, price_paid_cents, currency, notes, entitlements_snapshot_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
+        [
+            $subId,
+            (string) $pay['user_id'],
+            (string) $pay['plan_id'],
+            (string) $pay['duration_id'],
+            'active',
+            $now,
+            $exp,
+            $autoRenew,
+            (int) $pay['final_amount_cents'],
+            (string) ($pay['currency'] ?? 'USD'),
+            $isLifetime ? 'Activated (Lifetime / One-Time Purchase)' : 'Activated on verified payment',
+            '{}',
+            $now,
+            $now,
+        ]
+    );
+
+    $extRefVal = $externalRef !== '' ? $externalRef : ((string) ($pay['external_ref'] ?? 'confirmed'));
+    ajk_exec(
+        "UPDATE payments SET status = 'succeeded', subscription_id = ?, external_ref = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+        [$subId, $extRefVal, $actorId, $now, $paymentId]
+    );
+
+    $existingInv = ajk_query_one('SELECT id FROM invoices WHERE payment_id = ? LIMIT 1', [$paymentId]);
+    if (!$existingInv) {
+        $invNum = 'INV-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+        ajk_exec(
+            'INSERT INTO invoices (id, invoice_number, user_id, payment_id, subscription_id, plan_name, duration_label, subtotal_cents, discount_cents, total_cents, currency, status, issued_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+                ajk_id('inv'),
+                $invNum,
+                (string) $pay['user_id'],
+                $paymentId,
+                $subId,
+                (string) ($plan['name'] ?? $pay['plan_id']),
+                (string) ($dur['label'] ?? ($isLifetime ? 'Lifetime (One-Time)' : "{$months} mo")),
+                (int) $pay['base_amount_cents'],
+                (int) $pay['discount_amount_cents'],
+                (int) $pay['final_amount_cents'],
+                (string) ($pay['currency'] ?? 'USD'),
+                'paid',
+                $now,
+            ]
+        );
+    }
+
+    ajk_notify_user((string) $pay['user_id'], 'Payment Verified & Package Activated', 'Your package entitlement and downloads are now active.', 'billing');
+    ajk_audit_log($actorId, 'confirm_payment', 'payment', $paymentId, ['subscription_id' => $subId, 'lifetime' => $isLifetime]);
+    return ajk_query_one('SELECT * FROM payments WHERE id = ? LIMIT 1', [$paymentId]) ?: $pay;
 }
 
 /** @return array<string, mixed> */

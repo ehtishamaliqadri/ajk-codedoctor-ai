@@ -152,4 +152,53 @@ VALUES
   ('ahrefs', 0, '', 'https://api.ahrefs.com/v3/public/domain-rating-free', 1, 72, 100, NULL, 'not_configured', '', UTC_TIMESTAMP()),
   ('majestic', 0, '', 'https://api.majestic.com/api/json', 0, 72, 50, NULL, 'not_configured', '', UTC_TIMESTAMP());
 
+-- 6. Ensure plans columns exist (purchase_kind, allowed_platforms_json, download_access_enabled, max_release_version)
+SET @tbl_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'plans'
+);
+SET @col_exists := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'plans' AND COLUMN_NAME = 'purchase_kind'
+);
+SET @sql := IF(@tbl_exists > 0 AND @col_exists = 0,
+  'ALTER TABLE `plans` ADD COLUMN `purchase_kind` VARCHAR(32) NOT NULL DEFAULT ''subscription''',
+  'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @col_exists := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'plans' AND COLUMN_NAME = 'allowed_platforms_json'
+);
+SET @sql := IF(@tbl_exists > 0 AND @col_exists = 0,
+  'ALTER TABLE `plans` ADD COLUMN `allowed_platforms_json` VARCHAR(255) NOT NULL DEFAULT ''["*"]''',
+  'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @col_exists := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'plans' AND COLUMN_NAME = 'download_access_enabled'
+);
+SET @sql := IF(@tbl_exists > 0 AND @col_exists = 0,
+  'ALTER TABLE `plans` ADD COLUMN `download_access_enabled` TINYINT(1) NOT NULL DEFAULT 1',
+  'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @col_exists := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'plans' AND COLUMN_NAME = 'max_release_version'
+);
+SET @sql := IF(@tbl_exists > 0 AND @col_exists = 0,
+  'ALTER TABLE `plans` ADD COLUMN `max_release_version` VARCHAR(40) NOT NULL DEFAULT ''''',
+  'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
 SET FOREIGN_KEY_CHECKS = 1;

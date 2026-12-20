@@ -235,6 +235,11 @@ function ajk_list_plans(bool $includeInactive = false): array
         $pl['is_free'] = (bool) $pl['is_free'];
         $pl['is_active'] = (bool) $pl['is_active'];
         $pl['is_archived'] = (bool) ($pl['is_archived'] ?? false);
+        $pl['purchase_kind'] = (($pl['purchase_kind'] ?? 'subscription') === 'one_time') ? 'one_time' : 'subscription';
+        $allowedRaw = json_decode((string) ($pl['allowed_platforms_json'] ?? '["*"]'), true);
+        $pl['allowed_platforms'] = (is_array($allowedRaw) && count($allowedRaw) > 0) ? array_values(array_map('strval', $allowedRaw)) : ['*'];
+        $pl['download_access_enabled'] = !array_key_exists('download_access_enabled', $pl) || !empty($pl['download_access_enabled']);
+        $pl['max_release_version'] = trim((string) ($pl['max_release_version'] ?? ''));
         $pl['features'] = $fByPlan[(string) $pl['id']] ?? [];
         $pl['pricing'] = $pByPlan[(string) $pl['id']] ?? [];
         $pl['durations'] = $durations;
@@ -1110,7 +1115,13 @@ try {
 
     if ($method === 'GET' && $path === '/api/v1/admin/users') {
         ajk_require_admin();
-        ajk_json(['users' => ajk_query_all('SELECT id, email, full_name, role, status, email_verified, admin_mfa_enabled, last_login_at, last_login_ip, created_at, updated_at FROM users ORDER BY created_at DESC LIMIT 200')]);
+        $userRows = ajk_query_all('SELECT id, email, full_name, role, status, email_verified, admin_mfa_enabled, quota_overrides_json, last_login_at, last_login_ip, created_at, updated_at FROM users ORDER BY created_at DESC LIMIT 200');
+        foreach ($userRows as &$ur) {
+            $ov = json_decode((string) ($ur['quota_overrides_json'] ?? '{}'), true);
+            $ovr = is_array($ov) ? (string) ($ov['download_access_override'] ?? 'default') : 'default';
+            $ur['download_access_override'] = in_array($ovr, ['granted', 'revoked'], true) ? $ovr : 'default';
+        }
+        ajk_json(['users' => $userRows]);
     }
 
     if ($method === 'GET' && $path === '/api/v1/admin/packages') {

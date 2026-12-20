@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
+import JSZip from 'jszip';
 import { probeJsRendererCapability, renderPageWithJsIfAvailable } from '../server/seo-intel/jsRenderer.ts';
 import { fetchPageSpeedInsights } from '../server/seo-intel/auditEngine.ts';
 import { PUBLIC_PAGES } from '../src/seo/siteCatalog.ts';
@@ -226,9 +227,9 @@ test('MySQL upgrade migrations are MySQL 8.0+/MariaDB 10.6+ compatible and match
   // Standard information_schema + PREPARE/EXECUTE guards
   assert.match(upgradeSql, /information_schema\.TABLES/i);
   assert.match(upgradeSql, /information_schema\.COLUMNS/i);
-  assert.equal((upgradeSql.match(/\bPREPARE\s+stmt\s+FROM\s+@sql;/gi) || []).length, 5);
-  assert.equal((upgradeSql.match(/\bEXECUTE\s+stmt;/gi) || []).length, 5);
-  assert.equal((upgradeSql.match(/\bDEALLOCATE\s+PREPARE\s+stmt;/gi) || []).length, 5);
+  assert.equal((upgradeSql.match(/\bPREPARE\s+stmt\s+FROM\s+@sql;/gi) || []).length, 9);
+  assert.equal((upgradeSql.match(/\bEXECUTE\s+stmt;/gi) || []).length, 9);
+  assert.equal((upgradeSql.match(/\bDEALLOCATE\s+PREPARE\s+stmt;/gi) || []).length, 9);
 
   // Verify exact normalized CREATE TABLE equivalence across fresh and upgrade paths
   const normalizeDdl = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -733,6 +734,36 @@ test('Shared-hosting frontend bundle is in sync and index.php enforces noindex o
   assert.match(indexPhp, /\/register/);
   assert.match(indexPhp, /noindex,\s*nofollow/);
   assert.match(indexPhp, /noindex,\s*follow/);
+});
+
+test('Shared-hosting download system bundles PHP CLI source ZIP, protects storage/, and mirrors Windows upload slots', async () => {
+  assert.equal(fs.existsSync('shared-hosting/public_html/storage/.htaccess'), true);
+
+  const phpZipPath = 'shared-hosting/public_html/storage/downloads/AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip';
+  assert.equal(fs.existsSync(phpZipPath), true, 'Missing bundled PHP CLI source archive for shared hosting');
+  const loadedPhp = await JSZip.loadAsync(fs.readFileSync(phpZipPath));
+  assert.ok(loadedPhp.file('AJK-CodeDoctor-AI/cli.php'));
+  assert.ok(loadedPhp.file('AJK-CodeDoctor-AI/bootstrap.php'));
+
+  const cpanelZipPath = 'shared-hosting/AJK-CodeDoctor-AI-cPanel-public_html-0.1.0.zip';
+  assert.equal(fs.existsSync(cpanelZipPath), true, 'Missing cPanel upload archive');
+  const loadedCpanel = await JSZip.loadAsync(fs.readFileSync(cpanelZipPath));
+  assert.ok(loadedCpanel.file('.htaccess'));
+  assert.ok(loadedCpanel.file('index.php'));
+  assert.ok(loadedCpanel.file('api/index.php'));
+  assert.ok(loadedCpanel.file('storage/downloads/AJK-CodeDoctor-AI-PHP-CLI-Source-0.1.0.zip'));
+  assert.equal(loadedCpanel.file('config/app.php'), null, 'Live config/app.php must never be pre-baked in hosting ZIP');
+  assert.equal(loadedCpanel.file('storage/installed.lock'), null, 'Install lock must never be pre-baked in hosting ZIP');
+
+  const routesPub = fs.readFileSync('shared-hosting/public_html/api/routes_public_ext.php', 'utf8');
+  assert.match(routesPub, /AJK-CodeDoctor-AI-PHP-CLI-Source-0\.1\.0\.zip/);
+  assert.match(routesPub, /X-Artifact-Kind:\s*php-cli-source/);
+
+  const routesAdmin = fs.readFileSync('shared-hosting/public_html/api/routes_admin_ext.php', 'utf8');
+  assert.match(routesAdmin, /\$slot === 'windows_setup'/);
+  assert.match(routesAdmin, /setup_storage_name/);
+  assert.match(routesAdmin, /\$slot === 'windows_portable'/);
+  assert.match(routesAdmin, /portable_storage_name/);
 });
 
 function hasPhpCli(): boolean {

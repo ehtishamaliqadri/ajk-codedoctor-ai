@@ -64,6 +64,16 @@ export function AdminPackageFullEditor({
   const [sortOrder, setSortOrder] = useState(plan.sort_order);
   const [isFree, setIsFree] = useState(plan.is_free);
   const [isActive, setIsActive] = useState(plan.is_active);
+  const [purchaseKind, setPurchaseKind] = useState<'subscription' | 'one_time'>(
+    plan.purchase_kind || 'subscription'
+  );
+  const [allowedPlatforms, setAllowedPlatforms] = useState<string[]>(
+    plan.allowed_platforms && plan.allowed_platforms.length > 0 ? plan.allowed_platforms : ['*']
+  );
+  const [downloadAccessEnabled, setDownloadAccessEnabled] = useState<boolean>(
+    plan.download_access_enabled !== false
+  );
+  const [maxReleaseVersion, setMaxReleaseVersion] = useState<string>(plan.max_release_version || '');
   const [syncSubscribers, setSyncSubscribers] = useState(true);
   const [activeCategory, setActiveCategory] = useState<EntitlementCategory>('Website & URL Limits');
 
@@ -79,6 +89,7 @@ export function AdminPackageFullEditor({
     {
       duration_id: string;
       label: string;
+      months: number;
       base_dollars: string;
       discount_type: 'none' | 'percent' | 'fixed';
       discount_value: number;
@@ -95,6 +106,7 @@ export function AdminPackageFullEditor({
         return {
           duration_id: d.id,
           label: d.label,
+          months: d.months,
           base_dollars: ((existing?.base_price_cents ?? 0) / 100).toFixed(2),
           discount_type: existing?.discount_type ?? 'none',
           discount_value: existing?.discount_value ?? 0,
@@ -184,6 +196,10 @@ export function AdminPackageFullEditor({
         sort_order: Number(sortOrder),
         is_free: isFree,
         is_active: isActive,
+        purchase_kind: purchaseKind,
+        allowed_platforms: allowedPlatforms.length > 0 ? allowedPlatforms : ['*'],
+        download_access_enabled: downloadAccessEnabled,
+        max_release_version: maxReleaseVersion.trim(),
         features: featurePayload,
         pricing: pricingPayload,
         sync_existing_subscribers: syncSubscribers,
@@ -270,6 +286,76 @@ export function AdminPackageFullEditor({
         <div className="sm:col-span-2">
           <label className="block text-[11px] text-slate-500 mb-1">Description</label>
           <input className={inputCls} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </div>
+      </div>
+
+      {/* Purchase Model & Software Download Eligibility */}
+      <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
+        <div className="font-semibold text-slate-800 dark:text-slate-200">Commercial License &amp; Download Eligibility</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+          <div>
+            <label className="block text-[11px] text-slate-500 mb-1">Purchase Model</label>
+            <select
+              className={inputCls}
+              value={purchaseKind}
+              onChange={(e) => setPurchaseKind(e.target.value as 'subscription' | 'one_time')}
+            >
+              <option value="subscription">Recurring Subscription</option>
+              <option value="one_time">One-Time Purchase / Lifetime</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-500 mb-1">Max Allowed Release Version (optional)</label>
+            <input
+              className={`${inputCls} font-mono`}
+              value={maxReleaseVersion}
+              onChange={(e) => setMaxReleaseVersion(e.target.value)}
+              placeholder="e.g. 0.1.0 (blank = unlimited)"
+            />
+          </div>
+          <label className="flex items-center gap-2 pt-5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={downloadAccessEnabled}
+              onChange={(e) => setDownloadAccessEnabled(e.target.checked)}
+            />
+            <span className="font-medium text-slate-800 dark:text-slate-200">Allow Software Release Downloads</span>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <span className="text-[11px] text-slate-500">Allowed Platforms:</span>
+          {([
+            ['*', 'All Platforms'],
+            ['windows', 'Windows'],
+            ['linux', 'Linux'],
+            ['macos', 'macOS'],
+            ['php_cli', 'PHP CLI'],
+            ['source_code', 'Developer Source'],
+          ] as [string, string][]).map(([key, label]) => {
+            const checked = key === '*' ? allowedPlatforms.includes('*') : allowedPlatforms.includes(key);
+            return (
+              <label key={key} className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => {
+                    if (key === '*') {
+                      setAllowedPlatforms(e.target.checked ? ['*'] : ['windows']);
+                      return;
+                    }
+                    const withoutWildcard = allowedPlatforms.filter((p) => p !== '*' && p !== key);
+                    if (e.target.checked) {
+                      setAllowedPlatforms([...withoutWildcard, key]);
+                    } else {
+                      setAllowedPlatforms(withoutWildcard.length > 0 ? withoutWildcard : ['*']);
+                    }
+                  }}
+                />
+                <span>{label}</span>
+              </label>
+            );
+          })}
         </div>
       </div>
 
@@ -368,7 +454,7 @@ export function AdminPackageFullEditor({
                 key={row.duration_id}
                 className="flex flex-wrap items-center gap-2 border border-slate-200 dark:border-slate-800 rounded-lg p-2"
               >
-                <label className="inline-flex items-center gap-1.5 min-w-[100px] font-medium">
+                <label className="inline-flex items-center gap-1.5 min-w-[120px] font-medium">
                   <input
                     type="checkbox"
                     checked={row.is_available}
@@ -378,7 +464,7 @@ export function AdminPackageFullEditor({
                       setPricingRows(next);
                     }}
                   />
-                  {row.label}
+                  {row.months === 0 ? `${row.label} (Lifetime)` : row.label}
                 </label>
                 <input
                   type="number"

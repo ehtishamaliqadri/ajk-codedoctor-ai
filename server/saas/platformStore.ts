@@ -49,6 +49,7 @@ import {
 } from '../../shared/entitlementRegistry.ts';
 import { backfillMissingPlanFeatures, ensureEntitlementMigrations } from './entitlementMigrations.ts';
 import type { AiApiFormat } from './aiGateway.ts';
+import { RELEASE_SLOT_SPECS, getPlatformForSlot } from '../../shared/releaseSlots.ts';
 
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
@@ -71,6 +72,7 @@ export interface SaasUser {
   status: UserStatus;
   email_verified: boolean;
   quota_overrides: Record<string, unknown>;
+  download_access_override?: 'default' | 'granted' | 'revoked';
   notification_prefs?: Record<string, boolean>;
   referred_by_affiliate_id?: string | null;
   referral_code_used?: string | null;
@@ -132,6 +134,10 @@ export interface SubscriptionPlan {
   badge_label: string;
   is_recommended_default: boolean;
   is_free: boolean;
+  purchase_kind: 'subscription' | 'one_time';
+  allowed_platforms: string[];
+  download_access_enabled: boolean;
+  max_release_version: string;
   sort_order: number;
   is_active: boolean;
   is_archived: boolean;
@@ -325,6 +331,10 @@ export interface EffectiveEntitlements {
   deep_scans_enabled: boolean;
   priority_processing_enabled: boolean;
   ads_enabled: boolean; // true for free-plan users eligible for platform ads, false for paid/ad-free
+  download_access_allowed: boolean;
+  download_access_override: 'default' | 'granted' | 'revoked';
+  allowed_platforms: string[];
+  max_release_version: string;
   server_max_upload_bytes: number;
   allowed_extensions: string[];
   blocked_extensions: string[];
@@ -547,6 +557,10 @@ const SCHEMA_SQL = `
     badge_label TEXT NOT NULL DEFAULT '',
     is_recommended_default INTEGER NOT NULL DEFAULT 0,
     is_free INTEGER NOT NULL DEFAULT 0,
+    purchase_kind TEXT NOT NULL DEFAULT 'subscription',
+    allowed_platforms_json TEXT NOT NULL DEFAULT '["*"]',
+    download_access_enabled INTEGER NOT NULL DEFAULT 1,
+    max_release_version TEXT NOT NULL DEFAULT '',
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     is_archived INTEGER NOT NULL DEFAULT 0,
@@ -1019,6 +1033,7 @@ export class PlatformSqliteStore {
         { id: 'dur_3y', slug: '3y', label: '3 Years', months: 36, sort_order: 4 },
         { id: 'dur_5y', slug: '5y', label: '5 Years', months: 60, sort_order: 5 },
         { id: 'dur_10y', slug: '10y', label: '10 Years', months: 120, sort_order: 6 },
+        { id: 'dur_lifetime', slug: 'lifetime', label: 'Lifetime (One-Time)', months: 0, sort_order: 7 },
       ];
       for (const d of durations) {
         this.runStmt(
@@ -1027,6 +1042,12 @@ export class PlatformSqliteStore {
           [d.id, d.slug, d.label, d.months, d.sort_order, now, now]
         );
       }
+    } else {
+      this.runStmt(
+        `INSERT OR IGNORE INTO billing_durations (id, slug, label, months, sort_order, is_active, created_at, updated_at)
+         VALUES ('dur_lifetime', 'lifetime', 'Lifetime (One-Time)', 0, 7, 1, ?, ?)`,
+        [now, now]
+      );
     }
 
     // 3. Recommended Starter Packages + Dynamic Features + Multi-Year Pricing (ONLY if empty)
@@ -1403,6 +1424,9 @@ export class PlatformSqliteStore {
     } catch {
       notifPrefs = {};
     }
+    const rawDlOverride = String(overrides.download_access_override || 'default');
+    const dlOverride: 'default' | 'granted' | 'revoked' =
+      rawDlOverride === 'granted' || rawDlOverride === 'revoked' ? rawDlOverride : 'default';
     return {
       id: String(r.id),
       email: String(r.email),
@@ -1411,6 +1435,7 @@ export class PlatformSqliteStore {
       status: String(r.status) === 'suspended' ? 'suspended' : 'active',
       email_verified: Boolean(r.email_verified),
       quota_overrides: overrides,
+      download_access_override: dlOverride,
       notification_prefs: notifPrefs,
       referred_by_affiliate_id: r.referred_by_affiliate_id ? String(r.referred_by_affiliate_id) : null,
       referral_code_used: r.referral_code_used ? String(r.referral_code_used) : null,
@@ -2113,8 +2138,8 @@ export class PlatformSqliteStore {
     const cleanLabel = input.label.trim().slice(0, 80);
     const months = Math.floor(Number(input.months));
     if (!cleanSlug || !cleanLabel) throw new Error('Duration slug and label are required.');
-    if (!Number.isInteger(months) || months < 1 || months > 240) {
-      throw new Error('Duration months must be between 1 and 240 (up to 20 years).');
+    if (!Number.isInteger(months) || months < 0 || months > 240) {
+      throw new Error('Duration months must be between 0 (Lifetime) and 240 (up to 20 years).');
     }
 
     const now = new Date().toISOString();
@@ -2210,7 +2235,7 @@ export class PlatformSqliteStore {
     );
 
     const pricing: PlanDurationPricing[] = pricingRows.map((pr) => {
-      const months = Number(pr.months || 1);
+      const months = Number(pr.months ?? 1);
       const base_price_cents = Number(pr.base_price_cents || 0);
       const discount_type = (String(pr.discount_type || 'none') as DiscountType);
       const discount_value = Number(pr.discount_value || 0);
@@ -2241,6 +2266,16 @@ export class PlatformSqliteStore {
       };
     });
 
+    let allowedPlatforms: string[] = ['*'];
+    try {
+      const parsed = JSON.parse(String(row.allowed_platforms_json || '["*"]'));
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        allowedPlatforms = parsed.map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+      }
+    } catch {
+      allowedPlatforms = ['*'];
+    }
+
     return {
       id: planId,
       slug: planSlug,
@@ -2250,6 +2285,10 @@ export class PlatformSqliteStore {
       badge_label: String(row.badge_label || ''),
       is_recommended_default: Boolean(row.is_recommended_default),
       is_free: Boolean(row.is_free),
+      purchase_kind: String(row.purchase_kind || 'subscription') === 'one_time' ? 'one_time' : 'subscription',
+      allowed_platforms: allowedPlatforms.length > 0 ? allowedPlatforms : ['*'],
+      download_access_enabled: row.download_access_enabled === undefined ? true : Boolean(row.download_access_enabled),
+      max_release_version: String(row.max_release_version || ''),
       sort_order: Number(row.sort_order || 0),
       is_active: Boolean(row.is_active),
       is_archived: Boolean(row.is_archived),
@@ -2258,6 +2297,21 @@ export class PlatformSqliteStore {
       created_at: String(row.created_at),
       updated_at: String(row.updated_at),
     };
+  }
+
+  private normalizeAllowedPlatforms(raw: unknown, fallback?: string[]): string[] {
+    if (Array.isArray(raw)) {
+      const cleaned = raw.map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+      return cleaned.length > 0 ? cleaned : ['*'];
+    }
+    if (typeof raw === 'string' && raw.trim()) {
+      const cleaned = raw
+        .split(',')
+        .map((x) => x.trim().toLowerCase())
+        .filter(Boolean);
+      return cleaned.length > 0 ? cleaned : ['*'];
+    }
+    return fallback && fallback.length > 0 ? fallback : ['*'];
   }
 
   upsertPlan(
@@ -2270,6 +2324,10 @@ export class PlatformSqliteStore {
       badge_label?: string;
       is_recommended_default?: boolean;
       is_free?: boolean;
+      purchase_kind?: 'subscription' | 'one_time';
+      allowed_platforms?: string[];
+      download_access_enabled?: boolean;
+      max_release_version?: string;
       sort_order?: number;
       is_active?: boolean;
       is_archived?: boolean;
@@ -2296,6 +2354,32 @@ export class PlatformSqliteStore {
     const nextBadge = input.badge_label !== undefined ? String(input.badge_label).trim().slice(0, 60) : String(existing?.badge_label ?? '');
     const nextRec = input.is_recommended_default !== undefined ? (input.is_recommended_default ? 1 : 0) : Number(existing?.is_recommended_default ?? 0);
     const nextFree = input.is_free !== undefined ? (input.is_free ? 1 : 0) : Number(existing?.is_free ?? 0);
+    const nextKind =
+      input.purchase_kind !== undefined
+        ? input.purchase_kind === 'one_time'
+          ? 'one_time'
+          : 'subscription'
+        : String(existing?.purchase_kind || 'subscription');
+    let existingPlatforms: string[] = ['*'];
+    try {
+      const parsed = JSON.parse(String(existing?.allowed_platforms_json || '["*"]'));
+      if (Array.isArray(parsed) && parsed.length > 0) existingPlatforms = parsed.map(String);
+    } catch {
+      existingPlatforms = ['*'];
+    }
+    const nextPlatforms = JSON.stringify(this.normalizeAllowedPlatforms(input.allowed_platforms, existingPlatforms));
+    const nextDlEnabled =
+      input.download_access_enabled !== undefined
+        ? input.download_access_enabled
+          ? 1
+          : 0
+        : existing?.download_access_enabled !== undefined
+          ? Number(existing.download_access_enabled)
+          : 1;
+    const nextMaxVer =
+      input.max_release_version !== undefined
+        ? String(input.max_release_version).trim().slice(0, 40)
+        : String(existing?.max_release_version ?? '');
     const nextSort = input.sort_order !== undefined && Number.isFinite(Number(input.sort_order))
       ? Number(input.sort_order)
       : Number(existing?.sort_order ?? 10);
@@ -2307,8 +2391,9 @@ export class PlatformSqliteStore {
       this.runStmt(
         `INSERT OR REPLACE INTO plans (
           id, slug, name, tagline, description, badge_label, is_recommended_default,
-          is_free, sort_order, is_active, is_archived, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          is_free, purchase_kind, allowed_platforms_json, download_access_enabled, max_release_version,
+          sort_order, is_active, is_archived, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           planId,
           cleanSlug,
@@ -2318,6 +2403,10 @@ export class PlatformSqliteStore {
           nextBadge,
           nextRec,
           nextFree,
+          nextKind,
+          nextPlatforms,
+          nextDlEnabled,
+          nextMaxVer,
           nextSort,
           nextActive,
           nextArchived,
@@ -2364,6 +2453,10 @@ export class PlatformSqliteStore {
       badge_label?: string;
       is_recommended_default?: boolean;
       is_free?: boolean;
+      purchase_kind?: 'subscription' | 'one_time';
+      allowed_platforms?: string[];
+      download_access_enabled?: boolean;
+      max_release_version?: string;
       sort_order?: number;
       is_active?: boolean;
       is_archived?: boolean;
@@ -2400,10 +2493,21 @@ export class PlatformSqliteStore {
       const collision = this.queryOne('SELECT id FROM plans WHERE slug = ? AND id != ?', [cleanSlug, planId]);
       if (collision) throw new Error(`Package slug "${cleanSlug}" is already in use.`);
 
+      const nextKind =
+        payload.purchase_kind !== undefined
+          ? payload.purchase_kind === 'one_time'
+            ? 'one_time'
+            : 'subscription'
+          : existing.purchase_kind;
+      const nextPlatforms = JSON.stringify(this.normalizeAllowedPlatforms(payload.allowed_platforms, existing.allowed_platforms));
+      const nextDlEnabled = (payload.download_access_enabled ?? existing.download_access_enabled) ? 1 : 0;
+      const nextMaxVer = String(payload.max_release_version ?? existing.max_release_version).trim().slice(0, 40);
+
       this.runStmt(
         `UPDATE plans SET
           slug = ?, name = ?, tagline = ?, description = ?, badge_label = ?,
-          is_recommended_default = ?, is_free = ?, sort_order = ?, is_active = ?, is_archived = ?, updated_at = ?
+          is_recommended_default = ?, is_free = ?, purchase_kind = ?, allowed_platforms_json = ?,
+          download_access_enabled = ?, max_release_version = ?, sort_order = ?, is_active = ?, is_archived = ?, updated_at = ?
          WHERE id = ?`,
         [
           cleanSlug,
@@ -2413,6 +2517,10 @@ export class PlatformSqliteStore {
           String(payload.badge_label ?? existing.badge_label).trim().slice(0, 60),
           (payload.is_recommended_default ?? existing.is_recommended_default) ? 1 : 0,
           (payload.is_free ?? existing.is_free) ? 1 : 0,
+          nextKind,
+          nextPlatforms,
+          nextDlEnabled,
+          nextMaxVer,
           Number.isFinite(Number(payload.sort_order ?? existing.sort_order)) ? Number(payload.sort_order ?? existing.sort_order) : existing.sort_order,
           (payload.is_active ?? existing.is_active) ? 1 : 0,
           (payload.is_archived ?? existing.is_archived) ? 1 : 0,
@@ -2536,6 +2644,10 @@ export class PlatformSqliteStore {
         badge_label: src.badge_label,
         is_recommended_default: false,
         is_free: src.is_free,
+        purchase_kind: src.purchase_kind,
+        allowed_platforms: src.allowed_platforms,
+        download_access_enabled: src.download_access_enabled,
+        max_release_version: src.max_release_version,
         sort_order: src.sort_order + 1,
         is_active: false,
         is_archived: false,
@@ -2869,7 +2981,7 @@ export class PlatformSqliteStore {
   private assignDefaultFreeSubscriptionInternal(userId: string, note: string): void {
     const freePlan = this.queryOne('SELECT id FROM plans WHERE is_free = 1 AND is_archived = 0 ORDER BY sort_order ASC LIMIT 1')
       ?? this.queryOne('SELECT id FROM plans ORDER BY sort_order ASC LIMIT 1');
-    const dur = this.queryOne('SELECT id FROM billing_durations ORDER BY months ASC LIMIT 1');
+    const dur = this.queryOne('SELECT id FROM billing_durations ORDER BY sort_order ASC, months ASC LIMIT 1');
     if (!freePlan || !dur) return;
     const now = new Date().toISOString();
     const subId = makeId('sub');
@@ -2922,7 +3034,7 @@ export class PlatformSqliteStore {
       plan_name: String(r.plan_name),
       duration_id: String(r.duration_id),
       duration_label: String(r.duration_label),
-      months: Number(r.months || 1),
+      months: Number(r.months ?? 1),
       status,
       started_at: String(r.started_at),
       expires_at: expiresAt,
@@ -3186,6 +3298,14 @@ export class PlatformSqliteStore {
       deep_scans_enabled: registryBool('deep_scans_enabled'),
       priority_processing_enabled: registryBool('priority_processing_enabled'),
       ads_enabled: !registryBool('hide_ads') && registryBool('ads_enabled'),
+      download_access_allowed:
+        accountActive &&
+        settings.downloads_enabled &&
+        user.download_access_override !== 'revoked' &&
+        (user.download_access_override === 'granted' || plan.download_access_enabled !== false),
+      download_access_override: user.download_access_override ?? 'default',
+      allowed_platforms: plan.allowed_platforms,
+      max_release_version: plan.max_release_version,
       server_max_upload_bytes: (() => {
         const rawMb = Number(process.env.AJK_SERVER_MAX_UPLOAD_MB || '');
         const mb = Number.isFinite(rawMb) && rawMb >= 10 && rawMb <= 4096 ? Math.floor(rawMb) : 512;
@@ -3232,7 +3352,7 @@ export class PlatformSqliteStore {
     const computedExp =
       input.expires_at !== undefined
         ? input.expires_at
-        : plan.is_free
+        : plan.is_free || plan.purchase_kind === 'one_time' || dur.months <= 0
           ? null
           : addDurationMonths(nowDate, dur.months).toISOString();
 
@@ -3869,6 +3989,9 @@ export class PlatformSqliteStore {
       }
     }
 
+    const selectedMonths = priceRow.months ?? 1;
+    const isLifetimeOrOneTime = plan.is_free || plan.purchase_kind === 'one_time' || selectedMonths <= 0;
+
     const breakdown = calculateSubscriptionPrice(
       {
         base_price_cents: priceRow.base_price_cents,
@@ -3877,7 +4000,7 @@ export class PlatformSqliteStore {
         promo_starts_at: priceRow.promo_starts_at,
         promo_ends_at: priceRow.promo_ends_at,
       },
-      priceRow.months || 1,
+      selectedMonths,
       couponRule,
       plan.slug,
       Date.now(),
@@ -3932,7 +4055,7 @@ export class PlatformSqliteStore {
           "UPDATE subscriptions SET status = 'cancelled', cancelled_at = ?, updated_at = ? WHERE user_id = ? AND status IN ('active', 'trial')",
           [now, now, input.user_id]
         );
-        const exp = plan.is_free ? null : addDurationMonths(nowDate, priceRow.months || 1).toISOString();
+        const exp = isLifetimeOrOneTime ? null : addDurationMonths(nowDate, selectedMonths).toISOString();
         const snapshotJson = JSON.stringify(this.buildPlanEntitlementSnapshot(plan));
         this.runStmt(
           `INSERT INTO subscriptions (
@@ -3947,8 +4070,19 @@ export class PlatformSqliteStore {
           `INSERT INTO subscriptions (
             id, user_id, plan_id, duration_id, status, started_at, expires_at,
             auto_renew, cancel_at_period_end, price_paid_cents, currency, notes, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, 'pending', ?, NULL, 1, 0, ?, ?, 'Awaiting server-verified payment confirmation', ?, ?)`,
-          [subId, input.user_id, plan.id, priceRow.duration_id, now, breakdown.final_price_cents, settings.billing_currency, now, now]
+          ) VALUES (?, ?, ?, ?, 'pending', ?, NULL, ?, 0, ?, ?, 'Awaiting server-verified payment confirmation', ?, ?)`,
+          [
+            subId,
+            input.user_id,
+            plan.id,
+            priceRow.duration_id,
+            now,
+            isLifetimeOrOneTime ? 0 : 1,
+            breakdown.final_price_cents,
+            settings.billing_currency,
+            now,
+            now,
+          ]
         );
       }
 
@@ -4074,7 +4208,10 @@ export class PlatformSqliteStore {
 
     const nowDate = new Date();
     const now = nowDate.toISOString();
-    const exp = plan.is_free ? null : addDurationMonths(nowDate, dur.months).toISOString();
+    const exp =
+      plan.is_free || plan.purchase_kind === 'one_time' || dur.months <= 0
+        ? null
+        : addDurationMonths(nowDate, dur.months).toISOString();
 
     this.execRaw('BEGIN');
     try {
@@ -4486,6 +4623,204 @@ export class PlatformSqliteStore {
 
   listDownloadLogs(): Record<string, unknown>[] {
     return this.queryAll('SELECT * FROM software_download_logs ORDER BY created_at DESC LIMIT 100');
+  }
+
+  private compareSemver(a: string, b: string): number {
+    const clean = (s: string) =>
+      String(s || '0')
+        .replace(/^v/i, '')
+        .split('-')[0]
+        .split('.')
+        .map((n) => Number.parseInt(n, 10) || 0);
+    const pa = clean(a);
+    const pb = clean(b);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const da = pa[i] ?? 0;
+      const db = pb[i] ?? 0;
+      if (da !== db) return da > db ? 1 : -1;
+    }
+    return 0;
+  }
+
+  setUserDownloadAccessOverride(
+    userId: string,
+    override: 'default' | 'granted' | 'revoked',
+    adminUserId: string
+  ): SaasUser {
+    const existing = this.getUserById(userId);
+    if (!existing) throw new Error('User not found.');
+    const nextOverrides: Record<string, unknown> = { ...(existing.quota_overrides || {}) };
+    if (override === 'default') {
+      delete nextOverrides.download_access_override;
+    } else {
+      nextOverrides.download_access_override = override;
+    }
+    this.runStmt('UPDATE users SET quota_overrides_json = ?, updated_at = ? WHERE id = ?', [
+      JSON.stringify(nextOverrides),
+      new Date().toISOString(),
+      userId,
+    ]);
+    this.insertAuditStmt(adminUserId, 'set_user_download_access', 'user', userId, { download_access_override: override });
+    this.persistSqlJs();
+    return this.getUserById(userId)!;
+  }
+
+  evaluateReleaseDownloadAccess(
+    release: SoftwareReleaseRecord,
+    slot: string,
+    userId?: string | null
+  ): { allowed: boolean; statusCode: number; error?: string } {
+    const settings = this.getAllSettings();
+    if (!settings.downloads_enabled) {
+      return { allowed: false, statusCode: 403, error: 'Software downloads are disabled by the administrator.' };
+    }
+
+    const user = userId ? this.getUserById(userId) : null;
+    if (user) {
+      if (user.status !== 'active' || user.deleted_at) {
+        return { allowed: false, statusCode: 403, error: 'Account is suspended or inactive.' };
+      }
+      if (user.download_access_override === 'revoked') {
+        return { allowed: false, statusCode: 403, error: 'Download access has been revoked for this account by an administrator.' };
+      }
+    }
+
+    if (release.access_level === 'login' && !user) {
+      return { allowed: false, statusCode: 401, error: 'Sign in required to download this software release.' };
+    }
+
+    if (release.access_level === 'subscription') {
+      if (!user) {
+        return { allowed: false, statusCode: 401, error: 'Sign in and active package purchase required for this download.' };
+      }
+      if (user.download_access_override === 'granted') {
+        return { allowed: true, statusCode: 200 };
+      }
+      const ent = this.getUserEffectiveEntitlements(user.id);
+      if (!ent.subscription || !['active', 'trial'].includes(ent.subscription.status) || ent.plan.is_free) {
+        return { allowed: false, statusCode: 403, error: 'An active paid package or subscription is required to download this release.' };
+      }
+      if (ent.plan.download_access_enabled === false) {
+        return { allowed: false, statusCode: 403, error: `Your "${ent.plan.name}" package does not include binary downloads.` };
+      }
+      const platforms = ent.plan.allowed_platforms || ['*'];
+      const slotPlatform = getPlatformForSlot(slot);
+      if (platforms.length > 0 && !platforms.includes('*') && !platforms.includes(slotPlatform)) {
+        return {
+          allowed: false,
+          statusCode: 403,
+          error: `Your "${ent.plan.name}" package does not include ${slotPlatform} downloads.`,
+        };
+      }
+      if (ent.plan.max_release_version && this.compareSemver(release.version, ent.plan.max_release_version) > 0) {
+        return {
+          allowed: false,
+          statusCode: 403,
+          error: `Your "${ent.plan.name}" package permits releases up to v${ent.plan.max_release_version}.`,
+        };
+      }
+      if (release.min_plan_slug && ent.plan.slug !== release.min_plan_slug) {
+        const reqPlan = this.getPlanBySlug(release.min_plan_slug);
+        if (reqPlan && ent.plan.sort_order < reqPlan.sort_order) {
+          return {
+            allowed: false,
+            statusCode: 403,
+            error: `Minimum package "${reqPlan.name}" is required for this release.`,
+          };
+        }
+      }
+    }
+
+    return { allowed: true, statusCode: 200 };
+  }
+
+  getUserDownloadsSummary(userId: string): Record<string, unknown> {
+    const settings = this.getAllSettings();
+    const ent = this.getUserEffectiveEntitlements(userId);
+    const sub = ent.subscription;
+    const latestPay = sub
+      ? this.queryOne(
+          'SELECT status FROM payments WHERE subscription_id = ? ORDER BY created_at DESC LIMIT 1',
+          [sub.id]
+        )
+      : null;
+    const paymentVerified = Boolean(
+      ent.plan.is_free ||
+        (sub && ['active', 'trial'].includes(sub.status) && (!latestPay || String(latestPay.status) === 'succeeded'))
+    );
+
+    const publishedReleases = this.listReleases(false);
+    const releases = publishedReleases.map((rel) => {
+      const slots = RELEASE_SLOT_SPECS.map((spec) => {
+        const art = rel.artifacts?.[spec.slot];
+        let available = Boolean(art?.available);
+        let fileName = art?.file_name || '';
+        let sha256 = art?.sha256 || '';
+        let sizeBytes = art?.size_bytes || 0;
+
+        if (!available && spec.slot === 'windows_setup' && rel.setup_available) {
+          available = true;
+          fileName = rel.setup_file_name;
+          sha256 = rel.setup_sha256;
+          sizeBytes = rel.setup_size_bytes;
+        } else if (!available && spec.slot === 'windows_portable' && rel.portable_available) {
+          available = true;
+          fileName = rel.portable_file_name;
+          sha256 = rel.portable_sha256;
+          sizeBytes = rel.portable_size_bytes;
+        }
+
+        const evalRes = this.evaluateReleaseDownloadAccess(rel, spec.slot, userId);
+        return {
+          slot: spec.slot,
+          label: spec.label,
+          category: spec.category,
+          os: spec.os,
+          arch: spec.arch,
+          format: spec.format,
+          file_name: fileName,
+          sha256,
+          size_bytes: sizeBytes,
+          available,
+          allowed: available && evalRes.allowed,
+          reason: !available ? 'Build not yet published for this platform' : evalRes.error,
+          download_url: `/api/v1/releases/${encodeURIComponent(rel.id)}/download-os/${encodeURIComponent(spec.slot)}`,
+        };
+      });
+
+      return {
+        id: rel.id,
+        version: rel.version,
+        title: rel.title,
+        channel: rel.channel,
+        access_level: rel.access_level,
+        min_plan_slug: rel.min_plan_slug,
+        is_latest: rel.is_latest,
+        release_date: rel.release_date || rel.updated_at,
+        slots,
+      };
+    });
+
+    return {
+      downloads_enabled: settings.downloads_enabled,
+      account_active: ent.account_active,
+      download_access_override: ent.download_access_override,
+      subscription_status: sub?.status || 'none',
+      payment_verified: paymentVerified,
+      plan: {
+        id: ent.plan.id,
+        slug: ent.plan.slug,
+        name: ent.plan.name,
+        is_free: ent.plan.is_free,
+        purchase_kind: ent.plan.purchase_kind,
+        download_access_enabled: ent.plan.download_access_enabled,
+        allowed_platforms: ent.plan.allowed_platforms,
+        max_release_version: ent.plan.max_release_version,
+      },
+      expires_at: sub?.expires_at ?? null,
+      releases,
+    };
   }
 
   // --- Modular AI Provider Configuration & Encrypted Secret Storage ---

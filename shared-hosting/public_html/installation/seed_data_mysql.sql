@@ -58,6 +58,7 @@ INSERT IGNORE INTO `billing_durations` (`id`, `slug`, `label`, `months`, `sort_o
 INSERT IGNORE INTO `billing_durations` (`id`, `slug`, `label`, `months`, `sort_order`, `is_active`, `created_at`, `updated_at`) VALUES ('dur_3y', '3y', '3 Years', 36, 4, 1, '2026-12-18T18:14:49.569Z', '2026-12-18T18:14:49.569Z');
 INSERT IGNORE INTO `billing_durations` (`id`, `slug`, `label`, `months`, `sort_order`, `is_active`, `created_at`, `updated_at`) VALUES ('dur_5y', '5y', '5 Years', 60, 5, 1, '2026-12-18T18:14:49.569Z', '2026-12-18T18:14:49.569Z');
 INSERT IGNORE INTO `billing_durations` (`id`, `slug`, `label`, `months`, `sort_order`, `is_active`, `created_at`, `updated_at`) VALUES ('dur_10y', '10y', '10 Years', 120, 6, 1, '2026-12-18T18:14:49.569Z', '2026-12-18T18:14:49.569Z');
+INSERT IGNORE INTO `billing_durations` (`id`, `slug`, `label`, `months`, `sort_order`, `is_active`, `created_at`, `updated_at`) VALUES ('dur_lifetime', 'lifetime', 'Lifetime (One-Time)', 0, 7, 1, '2026-12-18T18:14:49.569Z', '2026-12-18T18:14:49.569Z');
 
 -- Seed table: branding_meta (1 rows from platform.sqlite)
 INSERT IGNORE INTO `branding_meta` (`id`, `brand_name`, `tagline`, `footer_copyright`, `primary_accent_hex`, `updated_at`) VALUES ('default', 'AJK CodeDoctor AI', 'Code & Website Security Platform', '© 2026 AJK CodeDoctor AI. All Rights Reserved.', '#2563EB', '2026-12-18T18:14:49.525Z');

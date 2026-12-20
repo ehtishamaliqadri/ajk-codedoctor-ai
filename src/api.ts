@@ -6,6 +6,7 @@
  */
 
 import type {
+  AccountDownloadsResponse,
   AccountOverviewResponse,
   AccountingOverview,
   AdminAnalyticsData,
@@ -507,6 +508,36 @@ export async function downloadPhpReleasePackage(): Promise<void> {
   triggerBlobDownload(blob, fileName);
 }
 
+export async function downloadDedicatedCliPackage(): Promise<void> {
+  if (window.ajkDesktop) {
+    await window.ajkDesktop.savePhpReleaseBundle();
+    return;
+  }
+  const res = await apiFetch('/api/download/php-cli');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error || `PHP CLI download failed (${res.status})`);
+  }
+  const cd = res.headers.get('content-disposition') || '';
+  const match = cd.match(/filename="?([^";]+)"?/i);
+  const fileName = match?.[1] ? match[1].trim() : 'AJK-CodeDoctor-AI-PHP-CLI-0.1.0.zip';
+  const blob = await res.blob();
+  triggerBlobDownload(blob, fileName);
+}
+
+export async function downloadDeveloperSourcePackage(): Promise<void> {
+  const res = await apiFetch('/api/download/source-code');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error || `Source archive download failed (${res.status})`);
+  }
+  const cd = res.headers.get('content-disposition') || '';
+  const match = cd.match(/filename="?([^";]+)"?/i);
+  const fileName = match?.[1] ? match[1].trim() : 'AJK-CodeDoctor-AI-Developer-Source-0.1.0.zip';
+  const blob = await res.blob();
+  triggerBlobDownload(blob, fileName);
+}
+
 export async function backupHistoryDatabase(): Promise<{ ok: boolean; canceled?: boolean; filePath?: string }> {
   if (window.ajkDesktop) {
     return window.ajkDesktop.backupHistory();
@@ -983,6 +1014,11 @@ export async function fetchAccountOverview(token?: string): Promise<AccountOverv
   return parseJson(res);
 }
 
+export async function fetchAccountDownloads(token?: string): Promise<AccountDownloadsResponse> {
+  const res = await apiFetch('/api/v1/account/downloads', { headers: buildAuthHeaders({}, token) });
+  return parseJson(res);
+}
+
 export async function updateOwnProfile(payload: {
   full_name?: string;
   notification_prefs?: Record<string, boolean>;
@@ -1341,6 +1377,18 @@ export async function updateAdminUser(
   return data.user;
 }
 
+export async function updateAdminUserDownloadAccess(
+  userId: string,
+  override: 'default' | 'granted' | 'revoked'
+): Promise<{ ok: boolean; user: SaasUser }> {
+  const res = await apiFetch(`/api/v1/admin/users/${encodeURIComponent(userId)}/download-access`, {
+    method: 'PUT',
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ download_access_override: override }),
+  });
+  return parseJson(res);
+}
+
 export async function softDeleteAdminUser(id: string, reason?: string): Promise<void> {
   const res = await apiFetch(`/api/v1/admin/users/${encodeURIComponent(id)}/soft-delete`, {
     method: 'POST',
@@ -1427,6 +1475,10 @@ export async function saveAdminPackage(payload: {
   description: string;
   badge_label: string;
   is_free: boolean;
+  purchase_kind?: 'subscription' | 'one_time';
+  allowed_platforms?: string[];
+  download_access_enabled?: boolean;
+  max_release_version?: string;
   sort_order: number;
   is_active: boolean;
 }): Promise<SubscriptionPlan> {

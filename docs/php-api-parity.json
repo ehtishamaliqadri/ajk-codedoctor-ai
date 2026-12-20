@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-20T08:17:47.990Z",
+  "generated_at": "2026-12-20T16:38:08.858Z",
   "totals": {
-    "express_routes": 250,
-    "php_normalized_paths": 242,
-    "matched_express_routes": 250,
+    "express_routes": 254,
+    "php_normalized_paths": 246,
+    "matched_express_routes": 254,
     "missing_express_routes": 0,
     "parity_percent": 100
   },
@@ -12,6 +12,8 @@
     "GET /api/branding/asset/:param",
     "GET /api/branding/public",
     "GET /api/download-release",
+    "GET /api/download/php-cli",
+    "GET /api/download/source-code",
     "GET /api/export/:param",
     "GET /api/fixtures",
     "GET /api/health",
@@ -44,6 +46,7 @@
     "DELETE /api/v1/account/api-keys/:param",
     "GET /api/v1/account/dashboard-summary",
     "POST /api/v1/account/delete",
+    "GET /api/v1/account/downloads",
     "POST /api/v1/account/notifications/:param/read",
     "POST /api/v1/account/notifications/read-all",
     "GET /api/v1/account/overview",
@@ -167,6 +170,7 @@
     "GET /api/v1/admin/subscriptions",
     "GET /api/v1/admin/users",
     "PUT /api/v1/admin/users/:param",
+    "PUT /api/v1/admin/users/:param/download-access",
     "POST /api/v1/admin/users/:param/restore",
     "POST /api/v1/admin/users/:param/revoke-sessions",
     "POST /api/v1/admin/users/:param/soft-delete",

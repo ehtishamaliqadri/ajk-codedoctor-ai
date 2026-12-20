@@ -205,6 +205,7 @@ export interface SaasUser {
   referred_by_affiliate_id?: string | null;
   referral_code_used?: string | null;
   quota_overrides: Record<string, unknown>;
+  download_access_override?: 'default' | 'granted' | 'revoked';
   admin_mfa_enabled?: boolean;
   last_login_ip?: string;
   last_login_at: string | null;
@@ -272,6 +273,10 @@ export interface SubscriptionPlan {
   badge_label: string;
   is_recommended_default: boolean;
   is_free: boolean;
+  purchase_kind?: 'subscription' | 'one_time';
+  allowed_platforms?: string[];
+  download_access_enabled?: boolean;
+  max_release_version?: string;
   sort_order: number;
   is_active: boolean;
   is_archived: boolean;
@@ -327,6 +332,10 @@ export interface EffectiveEntitlements {
   storage_display_label?: string;
   package_change_policy?: 'new_only' | 'all_active' | 'at_renewal';
   ads_enabled?: boolean;
+  download_access_allowed?: boolean;
+  download_access_override?: 'default' | 'granted' | 'revoked';
+  allowed_platforms?: string[];
+  max_release_version?: string;
   server_max_upload_bytes?: number;
   allowed_extensions: string[];
   blocked_extensions: string[];
@@ -339,6 +348,52 @@ export interface EffectiveEntitlements {
     ai_requests_month: number;
     website_scans_today: number;
   };
+}
+
+export interface AccountDownloadSlotStatus {
+  slot: string;
+  label: string;
+  category: string;
+  os: string;
+  arch: string;
+  format: string;
+  file_name: string;
+  sha256: string;
+  size_bytes: number;
+  available: boolean;
+  allowed: boolean;
+  reason?: string;
+  download_url: string;
+}
+
+export interface AccountDownloadsResponse {
+  downloads_enabled: boolean;
+  account_active: boolean;
+  download_access_override: 'default' | 'granted' | 'revoked';
+  subscription_status: string;
+  payment_verified: boolean;
+  plan: {
+    id: string;
+    slug: string;
+    name: string;
+    is_free: boolean;
+    purchase_kind: 'subscription' | 'one_time';
+    download_access_enabled: boolean;
+    allowed_platforms: string[];
+    max_release_version: string;
+  };
+  expires_at: string | null;
+  releases: {
+    id: string;
+    version: string;
+    title: string;
+    channel: string;
+    access_level: string;
+    min_plan_slug: string | null;
+    is_latest: boolean;
+    release_date: string;
+    slots: AccountDownloadSlotStatus[];
+  }[];
 }
 
 export interface MultiOsArtifactEntry {

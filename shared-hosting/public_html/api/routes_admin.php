@@ -38,7 +38,13 @@ if (($method === 'PUT' || $method === 'PATCH') && preg_match('#^/api/v1/admin/us
     $name = trim((string) ($b['full_name'] ?? $target['full_name']));
     ajk_exec('UPDATE users SET full_name = ?, status = ?, updated_at = ? WHERE id = ?', [substr($name, 0, 120), $status, ajk_now(), $m[1]]);
     ajk_audit_log((string) $admin['id'], 'update_user', 'user', $m[1], ['status' => $status]);
-    ajk_json(['user' => ajk_query_one('SELECT id, email, full_name, role, status, email_verified, created_at, updated_at FROM users WHERE id = ?', [$m[1]])]);
+    $uRow = ajk_query_one('SELECT id, email, full_name, role, status, email_verified, quota_overrides_json, created_at, updated_at FROM users WHERE id = ?', [$m[1]]);
+    if ($uRow) {
+        $ov = json_decode((string) ($uRow['quota_overrides_json'] ?? '{}'), true);
+        $ovr = is_array($ov) ? (string) ($ov['download_access_override'] ?? 'default') : 'default';
+        $uRow['download_access_override'] = in_array($ovr, ['granted', 'revoked'], true) ? $ovr : 'default';
+    }
+    ajk_json(['user' => $uRow]);
 }
 
 if ($method === 'POST' && preg_match('#^/api/v1/admin/users/([a-zA-Z0-9_\-]+)/revoke-sessions$#', $path, $m)) {
@@ -565,6 +571,14 @@ if ($method === 'GET' && preg_match('#^/api/v1/admin/packages/([a-zA-Z0-9_\-]+)/
     ajk_require_admin();
     $plan = ajk_query_one('SELECT * FROM plans WHERE id = ? LIMIT 1', [$m[1]]);
     if (!$plan) ajk_json(['error' => 'Plan not found.'], 404);
+    $plan['is_free'] = !empty($plan['is_free']);
+    $plan['is_active'] = !empty($plan['is_active']);
+    $plan['is_archived'] = !empty($plan['is_archived']);
+    $plan['purchase_kind'] = (($plan['purchase_kind'] ?? 'subscription') === 'one_time') ? 'one_time' : 'subscription';
+    $allowedRaw = json_decode((string) ($plan['allowed_platforms_json'] ?? '["*"]'), true);
+    $plan['allowed_platforms'] = (is_array($allowedRaw) && count($allowedRaw) > 0) ? array_values(array_map('strval', $allowedRaw)) : ['*'];
+    $plan['download_access_enabled'] = !array_key_exists('download_access_enabled', $plan) || !empty($plan['download_access_enabled']);
+    $plan['max_release_version'] = trim((string) ($plan['max_release_version'] ?? ''));
     $features = ajk_query_all('SELECT * FROM plan_features WHERE plan_id = ? ORDER BY sort_order ASC', [$m[1]]);
     ajk_json(['plan' => $plan, 'features' => $features]);
 }

@@ -1,6 +1,7 @@
 /**
  * Register verified built desktop installers from release/ into storage/releases/
  * and the SaaS SQLite database without overwriting any existing user data.
+ * Validates ZIP archives to ensure PHP/source archives never enter desktop OS slots.
  *
  * Developer By: Ehtisham Ali Qadri
  * Copyright (c) 2026 AJK CodeDoctor AI. All Rights Reserved.
@@ -9,26 +10,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import JSZip from 'jszip';
 import { PlatformSqliteStore } from '../server/saas/platformStore';
+import { inspectZipEntriesForDesktopSlot, isDesktopBinarySlot } from '../shared/releaseSlots';
 
 interface BuiltArtifactSpec {
   slot: string;
   match: (fileName: string) => boolean;
 }
 
-const isSourceArchive = (f: string): boolean => /php[-_]?cli|source/i.test(f);
+const isSourceArchive = (f: string): boolean => /php[-_]?cli|developer[-_]?source|source/i.test(f);
+const isArm64 = (f: string): boolean => /(arm64|aarch64)/i.test(f);
 
 const ARTIFACT_SPECS: BuiltArtifactSpec[] = [
-  { slot: 'linux_appimage', match: (f) => /\.appimage$/i.test(f) },
-  { slot: 'linux_deb', match: (f) => /\.deb$/i.test(f) },
-  { slot: 'linux_rpm', match: (f) => /\.rpm$/i.test(f) },
-  { slot: 'windows_setup', match: (f) => /setup.*\.exe$/i.test(f) && !/innosetup/i.test(f) },
-  { slot: 'windows_portable', match: (f) => /portable.*\.exe$/i.test(f) },
-  { slot: 'windows_zip', match: (f) => !isSourceArchive(f) && /(-win|windows.*)\.zip$/i.test(f) },
+  // Windows x64 & ARM64
+  { slot: 'windows_setup', match: (f) => !isArm64(f) && /setup.*\.exe$/i.test(f) && !/innosetup/i.test(f) },
+  { slot: 'windows_setup_arm64', match: (f) => isArm64(f) && /setup.*\.exe$/i.test(f) && !/innosetup/i.test(f) },
   { slot: 'windows_msi', match: (f) => /\.msi$/i.test(f) },
-  { slot: 'mac_dmg', match: (f) => /\.dmg$/i.test(f) },
-  { slot: 'mac_zip', match: (f) => !isSourceArchive(f) && /macos.*\.zip$/i.test(f) },
+  { slot: 'windows_portable', match: (f) => !isArm64(f) && /portable.*\.exe$/i.test(f) },
+  { slot: 'windows_portable_arm64', match: (f) => isArm64(f) && /portable.*\.exe$/i.test(f) },
+  { slot: 'windows_zip', match: (f) => !isArm64(f) && !isSourceArchive(f) && /(win|windows).*\.zip$/i.test(f) },
+  { slot: 'windows_zip_arm64', match: (f) => isArm64(f) && !isSourceArchive(f) && /(win|windows).*\.zip$/i.test(f) },
+
+  // Linux x64 & ARM64
+  { slot: 'linux_appimage', match: (f) => !isArm64(f) && /\.appimage$/i.test(f) },
+  { slot: 'linux_appimage_arm64', match: (f) => isArm64(f) && /\.appimage$/i.test(f) },
+  { slot: 'linux_deb', match: (f) => !isArm64(f) && /\.deb$/i.test(f) },
+  { slot: 'linux_deb_arm64', match: (f) => isArm64(f) && /\.deb$/i.test(f) },
+  { slot: 'linux_rpm', match: (f) => !isArm64(f) && /\.rpm$/i.test(f) },
+  { slot: 'linux_zip', match: (f) => !isArm64(f) && !isSourceArchive(f) && /linux.*\.zip$/i.test(f) },
+  { slot: 'linux_zip_arm64', match: (f) => isArm64(f) && !isSourceArchive(f) && /linux.*\.zip$/i.test(f) },
+  { slot: 'linux_tar', match: (f) => /\.(tar\.gz|tgz)$/i.test(f) },
+
+  // macOS Intel (x64) & Apple Silicon (arm64)
+  { slot: 'mac_dmg', match: (f) => !isArm64(f) && /\.dmg$/i.test(f) },
+  { slot: 'mac_dmg_arm64', match: (f) => isArm64(f) && /\.dmg$/i.test(f) },
   { slot: 'mac_pkg', match: (f) => /\.pkg$/i.test(f) },
+  { slot: 'mac_zip', match: (f) => !isArm64(f) && !isSourceArchive(f) && /(mac|macos|darwin).*\.zip$/i.test(f) },
+  { slot: 'mac_zip_arm64', match: (f) => isArm64(f) && !isSourceArchive(f) && /(mac|macos|darwin).*\.zip$/i.test(f) },
 ];
 
 function sha256File(filePath: string): string {
@@ -44,6 +63,15 @@ function sha256File(filePath: string): string {
     fs.closeSync(fd);
   }
   return hash.digest('hex');
+}
+
+async function verifyDesktopArchive(filePath: string, slot: string): Promise<void> {
+  if (!filePath.toLowerCase().endsWith('.zip') || !isDesktopBinarySlot(slot)) return;
+  const loaded = await JSZip.loadAsync(fs.readFileSync(filePath));
+  const check = inspectZipEntriesForDesktopSlot(Object.keys(loaded.files));
+  if (!check.valid) {
+    throw new Error(`Refusing to register invalid desktop ZIP for slot "${slot}" (${path.basename(filePath)}): ${check.reason}`);
+  }
 }
 
 async function main(): Promise<void> {
@@ -76,8 +104,8 @@ async function main(): Promise<void> {
     notes:
       'Verified cross-platform Electron desktop release built with bundled local analysis engine, SSRF-guarded SEO auditing, and real-time workspace synchronization.',
     channel: 'stable',
-    architecture: 'x64',
-    min_os: 'Windows 10/11 x64, Linux x86_64 (.AppImage / .deb / .rpm), macOS (x64 / arm64 .dmg / .zip)',
+    architecture: 'x64 / arm64',
+    min_os: 'Windows 10/11 (x64 & ARM64), Linux (x64 & ARM64), macOS 12+ (Intel & Apple Silicon)',
     os_platform: 'cross-platform',
     access_level: 'public',
     is_latest: true,
@@ -95,16 +123,16 @@ async function main(): Promise<void> {
     if (!matchedFile) continue;
 
     const srcPath = path.join(releaseOutDir, matchedFile);
+    await verifyDesktopArchive(srcPath, spec.slot);
+
     const sizeBytes = fs.statSync(srcPath).size;
     const sha256 = sha256File(srcPath);
-    const ext = path.extname(matchedFile).toLowerCase() || path.extname(matchedFile);
     const storageName = `${release.id}_${spec.slot}_${matchedFile.replace(/[^a-zA-Z0-9._\-]/g, '_')}`;
 
     const destPath = path.join(store.releasesDir, storageName);
     fs.copyFileSync(srcPath, destPath);
     fs.copyFileSync(srcPath, path.join(phpRelDir, storageName));
 
-    // Verify copied integrity matches source exact byte-for-byte
     const copiedSha = sha256File(destPath);
     if (copiedSha !== sha256 || fs.statSync(destPath).size !== sizeBytes) {
       throw new Error(`Integrity mismatch after copying ${matchedFile}`);
