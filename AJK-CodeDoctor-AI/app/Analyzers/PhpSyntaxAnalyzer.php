@@ -145,13 +145,13 @@ final class PhpSyntaxAnalyzer implements AnalyzerInterface
      */
     private function runPhpLint(string $phpBinary, string $filePath): array
     {
-        $cmd = escapeshellarg($phpBinary) . ' -l -d display_errors=1 ' . escapeshellarg($filePath);
+        $command = [$phpBinary, '-l', '-d', 'display_errors=1', $filePath];
         $descriptors = [
             0 => ['pipe', 'r'],
             1 => ['pipe', 'w'],
             2 => ['pipe', 'w'],
         ];
-        $process = @proc_open($cmd, $descriptors, $pipes);
+        $process = @proc_open($command, $descriptors, $pipes);
         if (!is_resource($process)) {
             return ['exit_code' => 1, 'output' => 'Failed to spawn php -l process.', 'timed_out' => false];
         }

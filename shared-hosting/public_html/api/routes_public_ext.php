@@ -393,36 +393,10 @@ if (in_array($method, ['GET', 'HEAD'], true) && $path === '/api/download/php-cli
 }
 
 if (in_array($method, ['GET', 'HEAD'], true) && $path === '/api/download/source-code') {
-    ajk_release_download_rate_check();
-    $sys = ajk_system_settings();
-    if (empty($sys['downloads_enabled'])) ajk_json(['error' => 'Downloads are currently disabled by the administrator.'], 403);
-    $archiveName = 'AJK-CodeDoctor-AI-Developer-Source-0.1.0.zip';
-    $fullPath = AJK_STORAGE_DIR . '/downloads/' . $archiveName;
-    if (!is_file($fullPath) || (int) @filesize($fullPath) <= 0) {
-        ajk_json(['error' => 'Developer source archive not found on server storage.'], 404);
-    }
-    $u = ajk_current_user();
-    $rel = ajk_query_one('SELECT id FROM software_releases WHERE published = 1 AND archived = 0 ORDER BY is_latest DESC, created_at DESC LIMIT 1');
-    $size = (int) filesize($fullPath);
-    $sha = hash_file('sha256', $fullPath) ?: '';
-    header('Content-Type: application/zip');
-    header('Content-Length: ' . $size);
-    header('Content-Disposition: attachment; filename="' . $archiveName . '"');
-    header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: private, no-store');
-    header('Accept-Ranges: bytes');
-    header('X-Artifact-Kind: developer-source');
-    header('X-Artifact-SHA256: ' . $sha);
-    if ($method === 'HEAD') {
-        http_response_code(200);
-        exit;
-    }
-    ajk_exec(
-        'INSERT INTO software_download_logs (id, release_id, artifact_type, user_id, ip_address, client_type, os_platform, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [ajk_id('dlog'), $rel ? (string) $rel['id'] : 'developer_source_v0_1_0', 'developer_source', $u ? (string) $u['id'] : null, substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64), 'web', 'source_code', 'success', '', ajk_now()]
-    );
-    readfile($fullPath);
-    exit;
+    ajk_json([
+        'error' => 'Developer Source Package is coming soon. Only AJK-CodeDoctor-AI-CLI-0.1.0.zip is available in this release.',
+        'status' => 'coming_soon',
+    ], 404);
 }
 
 if (in_array($method, ['GET', 'HEAD'], true) && preg_match('#^/api/v1/releases/([a-zA-Z0-9_\-]+)/download-os/([a-zA-Z0-9_\-]+)$#', $path, $m)) {

@@ -882,133 +882,44 @@ export function PublicDownloadsSection({
         </div>
       </div>
 
-      {/* Category 1: Desktop Installers */}
+      {/* Category 1: Desktop Installers — Coming Soon */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-            1. Desktop Installers
-          </h2>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Native installation packages: Windows NSIS <code className="font-mono">.exe</code> &amp; <code className="font-mono">.msi</code>, Linux <code className="font-mono">.AppImage</code>, <code className="font-mono">.deb</code>, <code className="font-mono">.rpm</code>, and macOS <code className="font-mono">.dmg</code> &amp; <code className="font-mono">.pkg</code> (Intel &amp; Apple Silicon).
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              1. Desktop Installers (Windows, Linux, macOS)
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+              Native installation packages: Windows NSIS <code className="font-mono">.exe</code> &amp; <code className="font-mono">.msi</code>, Linux <code className="font-mono">.AppImage</code>, <code className="font-mono">.deb</code>, <code className="font-mono">.rpm</code>, and macOS <code className="font-mono">.dmg</code> &amp; <code className="font-mono">.pkg</code>.
+            </p>
+          </div>
+          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+            Coming Soon
+          </span>
         </div>
-
-        {loading ? (
-          <div className="h-28 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 animate-pulse" />
-        ) : releases.length === 0 ? (
-          <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
-            No desktop releases are currently published on this server. Administrators can publish installers in Admin &rarr; Releases or via the automated GitHub Actions build workflow.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {releases.map((rel) => {
-              const allRelItems = collectVerifiedReleaseArtifacts(rel);
-              const installers = allRelItems.filter((i) => i.category === 'installer' && filterArtifact(i));
-              const unbuiltOsList = (['windows', 'linux', 'macos'] as const).filter(
-                (osKey) =>
-                  (selectedOs === 'all' || selectedOs === osKey) &&
-                  !allRelItems.some((i) => i.category === 'installer' && i.os === osKey)
-              );
-
-              return (
-                <div key={`inst-${rel.id}`} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
-                      <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">v{rel.version}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-medium text-slate-900 dark:text-white">{rel.title}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatReleaseDate(rel.release_date || rel.updated_at || rel.created_at)}</span>
-                      {rel.is_latest && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-semibold text-emerald-700 dark:text-emerald-400">Latest</span>
-                        </>
-                      )}
-                    </div>
-                    <span className="text-slate-500 dark:text-slate-400">
-                      {rel.access_level === 'public'
-                        ? 'Public Download'
-                        : rel.access_level === 'login'
-                          ? 'Signed-in Account Required'
-                          : `Paid Plan Required${rel.min_plan_slug ? ` (${rel.min_plan_slug})` : ''}`}
-                    </span>
-                  </div>
-
-                  {installers.length > 0 ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {installers.map((item) => renderArtifactCard(rel, item))}
-                    </div>
-                  ) : (
-                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
-                      No native installer binary is currently built or enabled on this server for the selected OS/architecture filter.
-                    </div>
-                  )}
-
-                  {unbuiltOsList.length > 0 && (
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Unbuilt / unavailable on this host:{' '}
-                      {unbuiltOsList.map((osKey, idx) => (
-                        <span key={osKey}>
-                          {idx > 0 ? ' · ' : ''}
-                          {osKey === 'windows' ? 'Windows (.exe/.msi)' : osKey === 'linux' ? 'Linux (.AppImage/.deb/.rpm)' : 'macOS (.dmg/.pkg)'}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
+          Native desktop installer builds are currently in staging and will be published in an upcoming release channel.
+        </div>
       </div>
 
-      {/* Category 2: Desktop Portable ZIP Packages */}
+      {/* Category 2: Desktop Portable ZIP Packages — Coming Soon */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-            2. Desktop Portable ZIP &amp; Archive Packages
-          </h2>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Self-contained runnable desktop application distributions containing the compiled Electron runtime (<code className="font-mono">resources/app.asar</code>, binary executable, and OS README). Completely separate from PHP CLI and developer source archives.
-          </p>
-        </div>
-
-        {loading ? (
-          <div className="h-24 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 animate-pulse" />
-        ) : (
-          <div className="space-y-4">
-            {releases.length === 0 ? (
-              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
-                No portable desktop ZIP packages are currently published on this server.
-              </div>
-            ) : (
-              releases.map((rel) => {
-                const portables = collectVerifiedReleaseArtifacts(rel).filter(
-                  (i) => i.category === 'portable_zip' && filterArtifact(i)
-                );
-                return (
-                  <div key={`port-${rel.id}`} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">v{rel.version}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span>Portable Electron Packages</span>
-                    </div>
-                    {portables.length > 0 ? (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {portables.map((item) => renderArtifactCard(rel, item))}
-                      </div>
-                    ) : (
-                      <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
-                        No portable desktop ZIP is currently published for the selected OS/architecture filter on v{rel.version}.
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              2. Desktop Portable ZIP &amp; Archive Packages
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+              Self-contained runnable desktop application distributions containing the compiled Electron runtime (<code className="font-mono">resources/app.asar</code>).
+            </p>
           </div>
-        )}
+          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+            Coming Soon
+          </span>
+        </div>
+        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-400">
+          Portable Electron ZIP distributions are scheduled for release following complete binary signing verification.
+        </div>
       </div>
 
       {/* Categories 3 & 4: PHP 8.2+ CLI Engine Package & Developer Source Code Package */}
@@ -1019,7 +930,7 @@ export function PublicDownloadsSection({
               3. PHP 8.2+ CLI Engine Package
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Dedicated server-side &amp; command-line PHP diagnostic bundle containing <code className="font-mono">cli.php</code>, scanners, <code className="font-mono">composer.json</code>, <code className="font-mono">composer.lock</code>, <code className="font-mono">INSTALL_PHP_CLI.md</code>, and the standalone PHP web dashboard. Requires PHP 8.2+ (not a Windows desktop <code className="font-mono">.exe</code>).
+              Dedicated server-side &amp; command-line PHP diagnostic bundle containing <code className="font-mono">cli.php</code>, scanners, <code className="font-mono">composer.json</code>, <code className="font-mono">INSTALL_PHP_CLI.md</code>, and local database bootstrap. Requires PHP 8.2+.
             </p>
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-400">
               cd AJK-CodeDoctor-AI &amp;&amp; composer install &amp;&amp; php cli.php scan /path/to/project
@@ -1034,32 +945,34 @@ export function PublicDownloadsSection({
             <Download className="w-4 h-4 shrink-0" />
             {activeDownloadKey === 'php-cli'
               ? 'Packaging PHP CLI...'
-              : 'Download AJK-CodeDoctor-AI-PHP-CLI-0.1.0.zip'}
+              : 'Download AJK-CodeDoctor-AI-CLI-0.1.0.zip'}
           </button>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 flex flex-col justify-between">
           <div className="space-y-2.5">
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-              4. Developer Source Code Package
-            </h2>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                4. Developer Source Code Package
+              </h2>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+                Coming Soon
+              </span>
+            </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Full reproducible platform source archive (Express API, React/TypeScript frontend, Electron desktop source, PHP CLI, and shared-hosting deployment kit). Automatically strips <code className="font-mono">.env*</code> secrets, <code className="font-mono">node_modules/</code>, compiled artifacts, and local databases.
+              Full reproducible platform source archive. Developer source code downloads are temporarily disabled pending public repository verification.
             </p>
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-400">
-              npm ci &amp;&amp; npm run build &amp;&amp; npm start
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-500">
+              Status: Coming Soon (Use PHP CLI Package above)
             </div>
           </div>
           <button
             type="button"
-            disabled={activeDownloadKey === 'source-code'}
-            onClick={() => void handleStaticArchiveDownload('source-code')}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 rounded-lg cursor-pointer"
+            disabled={true}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950/60 cursor-not-allowed rounded-lg"
           >
-            <Download className="w-4 h-4 shrink-0" />
-            {activeDownloadKey === 'source-code'
-              ? 'Packaging Source Archive...'
-              : 'Download AJK-CodeDoctor-AI-Developer-Source-0.1.0.zip'}
+            <Download className="w-4 h-4 shrink-0 opacity-50" />
+            Developer Source Package — Coming Soon
           </button>
         </div>
       </div>

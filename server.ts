@@ -1103,6 +1103,28 @@ async function startServer() {
       res.status(403).json({ error: 'Software downloads are disabled by the administrator.' });
       return;
     }
+    const diskPath = path.join(process.cwd(), 'storage', 'downloads', 'AJK-CodeDoctor-AI-CLI-0.1.0.zip');
+    const hostingDiskPath = path.join(process.cwd(), 'shared-hosting', 'public_html', 'storage', 'downloads', 'AJK-CodeDoctor-AI-CLI-0.1.0.zip');
+    const targetDiskPath = fs.existsSync(diskPath) ? diskPath : (fs.existsSync(hostingDiskPath) ? hostingDiskPath : null);
+
+    if (targetDiskPath && fs.existsSync(targetDiskPath)) {
+      const buffer = fs.readFileSync(targetDiskPath);
+      const sha256 = sha256Buffer(buffer);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Length', String(buffer.byteLength));
+      res.setHeader('Content-Disposition', `attachment; filename="${archiveName}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Artifact-Kind', artifactKind);
+      res.setHeader('X-Artifact-SHA256', sha256);
+      if (req.method === 'HEAD') {
+        res.status(200).end();
+        return;
+      }
+      res.send(buffer);
+      return;
+    }
+
     if (!fs.existsSync(PHP_REPO_DIR)) {
       res.status(404).json({ error: 'PHP release directory not found.' });
       return;
@@ -1151,66 +1173,11 @@ async function startServer() {
   app.get('/api/download/php-cli', handleDedicatedPhpCliDownload);
   app.head('/api/download/php-cli', handleDedicatedPhpCliDownload);
 
-  const handleDeveloperSourceDownload: express.RequestHandler = async (req, res) => {
-    const settings = platformStore.getAllSettings();
-    if (!settings.downloads_enabled) {
-      res.status(403).json({ error: 'Software downloads are disabled by the administrator.' });
-      return;
-    }
-    const excludedDirs = new Set([
-      'node_modules',
-      '.git',
-      'storage',
-      'release',
-      'dist',
-      'dist-electron',
-      'vendor',
-      'coverage',
-      '.cache',
-      'tmp',
-      '.aistudio',
-    ]);
-    const zip = new JSZip();
-    const walkSource = (dir: string, prefix: string) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-        if (entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) {
-          if (excludedDirs.has(entry.name)) continue;
-          walkSource(full, rel);
-        } else if (entry.isFile()) {
-          const lower = entry.name.toLowerCase();
-          if (
-            lower === '.env' ||
-            (lower.startsWith('.env.') && lower !== '.env.example') ||
-            lower.endsWith('.sqlite') ||
-            lower.endsWith('.sqlite-wal') ||
-            lower.endsWith('.sqlite-shm') ||
-            lower.endsWith('.db')
-          ) {
-            continue;
-          }
-          zip.file(`AJK-CodeDoctor-AI-Source/${rel}`, fs.readFileSync(full));
-        }
-      }
-    };
-    walkSource(__dirname, '');
-    const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-    const sha256 = sha256Buffer(buffer);
-    const archiveName = 'AJK-CodeDoctor-AI-Developer-Source-0.1.0.zip';
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Length', String(buffer.byteLength));
-    res.setHeader('Content-Disposition', `attachment; filename="${archiveName}"`);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('X-Artifact-Kind', 'developer-source');
-    res.setHeader('X-Artifact-SHA256', sha256);
-    if (req.method === 'HEAD') {
-      res.status(200).end();
-      return;
-    }
-    res.send(buffer);
+  const handleDeveloperSourceDownload: express.RequestHandler = async (_req, res) => {
+    res.status(404).json({
+      error: 'Developer Source Package is coming soon. Only AJK-CodeDoctor-AI-CLI-0.1.0.zip is available in this release.',
+      status: 'coming_soon',
+    });
   };
   app.get('/api/download/source-code', handleDeveloperSourceDownload);
   app.head('/api/download/source-code', handleDeveloperSourceDownload);

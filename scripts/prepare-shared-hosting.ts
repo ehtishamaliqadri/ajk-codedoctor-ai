@@ -113,29 +113,11 @@ async function main(): Promise<void> {
   fs.mkdirSync(nodeDownloadsDir, { recursive: true });
   fs.writeFileSync(path.join(nodeDownloadsDir, PHP_CLI_PRIMARY_NAME), phpCliBuf);
   fs.writeFileSync(path.join(nodeDownloadsDir, PHP_CLI_LEGACY_NAME), phpCliBuf);
-
-  // 4. Build Developer Source Code Archive (clean repo excluding secrets, node_modules, build outputs & storage binaries)
-  const devSourceZip = new JSZip();
-  const devSourceCount = addFilteredDirToZip(
-    devSourceZip,
-    ROOT,
-    'ajk-codedoctor-ai-source',
-    new Set(['node_modules', 'dist', 'dist-electron', 'release', 'storage', 'vendor', '.git', 'test-results']),
-    new Set(['.env', '.env.local', '.env.production', '.DS_Store', 'Thumbs.db']),
-    new Set([
-      'shared-hosting/AJK-CodeDoctor-AI-cPanel-public_html-0.1.0.zip',
-      'shared-hosting/public_html/config/app.php',
-      'shared-hosting/public_html/storage/installed.lock',
-      'shared-hosting/public_html/storage/downloads/' + PHP_CLI_PRIMARY_NAME,
-      'shared-hosting/public_html/storage/downloads/' + PHP_CLI_LEGACY_NAME,
-      'shared-hosting/public_html/storage/downloads/' + DEV_SOURCE_ARCHIVE_NAME,
-    ])
-  );
-  const devSourceBuf = await devSourceZip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  const devSourceDest = path.join(PUBLIC_HTML_DIR, 'storage', 'downloads', DEV_SOURCE_ARCHIVE_NAME);
-  fs.writeFileSync(devSourceDest, devSourceBuf);
-  fs.writeFileSync(path.join(nodeDownloadsDir, DEV_SOURCE_ARCHIVE_NAME), devSourceBuf);
-  const devSourceSha = sha256Buffer(devSourceBuf);
+  // Clean up any stale developer source archive if present
+  const oldDevSourcePath = path.join(nodeDownloadsDir, DEV_SOURCE_ARCHIVE_NAME);
+  if (fs.existsSync(oldDevSourcePath)) fs.unlinkSync(oldDevSourcePath);
+  const oldHostingDevSourcePath = path.join(PUBLIC_HTML_DIR, 'storage', 'downloads', DEV_SOURCE_ARCHIVE_NAME);
+  if (fs.existsSync(oldHostingDevSourcePath)) fs.unlinkSync(oldHostingDevSourcePath);
 
   // 5. Package ready-to-upload cPanel public_html ZIP (including .htaccess files, excluding live config/locks)
   const hostingZip = new JSZip();
@@ -164,16 +146,9 @@ async function main(): Promise<void> {
 
   // Verify generated ZIPs can be opened cleanly
   const checkPhp = await JSZip.loadAsync(fs.readFileSync(phpCliPrimaryDest));
-  const checkSrc = await JSZip.loadAsync(fs.readFileSync(devSourceDest));
   const checkHost = await JSZip.loadAsync(fs.readFileSync(HOSTING_ZIP_PATH));
   if (!checkPhp.file('AJK-CodeDoctor-AI/cli.php') || !checkPhp.file('AJK-CodeDoctor-AI/INSTALL_PHP_CLI.md')) {
     throw new Error('PHP CLI ZIP verification failed: missing cli.php or INSTALL_PHP_CLI.md');
-  }
-  if (!checkSrc.file('ajk-codedoctor-ai-source/package.json') || !checkSrc.file('ajk-codedoctor-ai-source/server.ts')) {
-    throw new Error('Developer Source ZIP verification failed: missing package.json or server.ts');
-  }
-  if (checkSrc.file('ajk-codedoctor-ai-source/.env')) {
-    throw new Error('Developer Source ZIP verification failed: .env must be excluded');
   }
   if (!checkHost.file('.htaccess') || !checkHost.file('index.php') || !checkHost.file('api/index.php')) {
     throw new Error('Hosting ZIP verification failed: missing .htaccess, index.php, or api/index.php');
@@ -189,12 +164,6 @@ async function main(): Promise<void> {
           files: phpCliFileCount,
           size_bytes: phpCliBuf.byteLength,
           sha256: phpCliSha,
-        },
-        developer_source_archive: {
-          path: path.relative(ROOT, devSourceDest),
-          files: devSourceCount,
-          size_bytes: devSourceBuf.byteLength,
-          sha256: devSourceSha,
         },
         cpanel_upload_zip: {
           path: path.relative(ROOT, HOSTING_ZIP_PATH),
